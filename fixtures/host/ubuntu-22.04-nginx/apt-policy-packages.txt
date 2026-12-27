@@ -1,0 +1,1728 @@
+acl:
+  Installed: 2.3.1-1
+  Candidate: 2.3.1-1
+  Version table:
+ *** 2.3.1-1 500
+        500 http://archive.ubuntu.com/ubuntu jammy/main amd64 Packages
+        100 /var/lib/dpkg/status
+apparmor:
+  Installed: 3.0.4-2ubuntu2.4
+  Candidate: 3.0.4-2ubuntu2.4
+  Version table:
+ *** 3.0.4-2ubuntu2.4 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+        100 /var/lib/dpkg/status
+apport:
+  Installed: 2.20.11-0ubuntu82.4
+  Candidate: 2.20.11-0ubuntu82.7
+  Version table:
+     2.20.11-0ubuntu82.7 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 2.20.11-0ubuntu82.4 100
+        100 /var/lib/dpkg/status
+apt:
+  Installed: 2.4.15ubuntu0.1
+  Candidate: 2.4.15ubuntu0.1
+  Version table:
+ *** 2.4.15ubuntu0.1 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+        100 /var/lib/dpkg/status
+apt-utils:
+  Installed: 2.4.15ubuntu0.1
+  Candidate: 2.4.15ubuntu0.1
+  Version table:
+ *** 2.4.15ubuntu0.1 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+        100 /var/lib/dpkg/status
+bash:
+  Installed: 5.1-6ubuntu1.1
+  Candidate: 5.1-6ubuntu1.1
+  Version table:
+ *** 5.1-6ubuntu1.1 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+        100 /var/lib/dpkg/status
+bind9-dnsutils:
+  Installed: 1:9.18.39-0ubuntu0.22.04.7
+  Candidate: 1:9.18.39-0ubuntu0.22.04.8
+  Version table:
+     1:9.18.39-0ubuntu0.22.04.8 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 1:9.18.39-0ubuntu0.22.04.7 100
+        100 /var/lib/dpkg/status
+bind9-host:
+  Installed: 1:9.18.39-0ubuntu0.22.04.7
+  Candidate: 1:9.18.39-0ubuntu0.22.04.8
+  Version table:
+     1:9.18.39-0ubuntu0.22.04.8 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 1:9.18.39-0ubuntu0.22.04.7 100
+        100 /var/lib/dpkg/status
+bind9-libs:
+  Installed: 1:9.18.39-0ubuntu0.22.04.7
+  Candidate: 1:9.18.39-0ubuntu0.22.04.8
+  Version table:
+     1:9.18.39-0ubuntu0.22.04.8 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 1:9.18.39-0ubuntu0.22.04.7 100
+        100 /var/lib/dpkg/status
+bsdutils:
+  Installed: 2.37.2-4ubuntu3.4
+  Candidate: 2.37.2-4ubuntu3.6
+  Version table:
+     2.37.2-4ubuntu3.6 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 2.37.2-4ubuntu3.4 100
+        100 /var/lib/dpkg/status
+bzip2:
+  Installed: 1.0.8-5ubuntu0.1
+  Candidate: 1.0.8-5ubuntu0.1
+  Version table:
+ *** 1.0.8-5ubuntu0.1 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+        100 /var/lib/dpkg/status
+ca-certificates:
+  Installed: 20211016ubuntu0.22.04.1
+  Candidate: 20211016ubuntu0.22.04.1
+  Version table:
+ *** 20211016ubuntu0.22.04.1 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+        100 /var/lib/dpkg/status
+cloud-init:
+  Installed: 23.1.2-0ubuntu0~22.04.1
+  Candidate: 25.1.4-0ubuntu0~22.04.1
+  Version table:
+     25.1.4-0ubuntu0~22.04.1 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 23.1.2-0ubuntu0~22.04.1 100
+        100 /var/lib/dpkg/status
+cockpit:
+  Installed: 300-1~bpo22.04.1
+  Candidate: 300-1~bpo22.04.1
+  Version table:
+ *** 300-1~bpo22.04.1 100
+        100 http://archive.ubuntu.com/ubuntu jammy-backports/main amd64 Packages
+        100 /var/lib/dpkg/status
+     264-1 500
+        500 http://archive.ubuntu.com/ubuntu jammy/universe amd64 Packages
+coreutils:
+  Installed: 8.32-4.1ubuntu1.4
+  Candidate: 8.32-4.1ubuntu1.4
+  Version table:
+ *** 8.32-4.1ubuntu1.4 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+        100 /var/lib/dpkg/status
+cpio:
+  Installed: 2.13+dfsg-7ubuntu0.1
+  Candidate: 2.13+dfsg-7ubuntu0.2
+  Version table:
+     2.13+dfsg-7ubuntu0.2 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 2.13+dfsg-7ubuntu0.1 100
+        100 /var/lib/dpkg/status
+cryptsetup:
+  Installed: 2:2.4.3-1ubuntu1
+  Candidate: 2:2.4.3-1ubuntu1
+  Version table:
+ *** 2:2.4.3-1ubuntu1 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+        100 /var/lib/dpkg/status
+curl:
+  Installed: 7.81.0-1ubuntu1.29
+  Candidate: 7.81.0-1ubuntu1.30
+  Version table:
+     7.81.0-1ubuntu1.30 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 7.81.0-1ubuntu1.29 100
+        100 /var/lib/dpkg/status
+dash:
+  Installed: 0.5.11+git20210903+057cd650a4ed-3build1
+  Candidate: 0.5.11+git20210903+057cd650a4ed-3build1
+  Version table:
+ *** 0.5.11+git20210903+057cd650a4ed-3build1 500
+        500 http://archive.ubuntu.com/ubuntu jammy/main amd64 Packages
+        100 /var/lib/dpkg/status
+dbus:
+  Installed: 1.12.20-2ubuntu4.1
+  Candidate: 1.12.20-2ubuntu4.1
+  Version table:
+ *** 1.12.20-2ubuntu4.1 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+        100 /var/lib/dpkg/status
+diffutils:
+  Installed: 1:3.8-0ubuntu2.1
+  Candidate: 1:3.8-0ubuntu2.1
+  Version table:
+ *** 1:3.8-0ubuntu2.1 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+        100 /var/lib/dpkg/status
+dirmngr:
+  Installed: 2.2.27-3ubuntu2.3
+  Candidate: 2.2.27-3ubuntu2.5
+  Version table:
+     2.2.27-3ubuntu2.5 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 2.2.27-3ubuntu2.3 100
+        100 /var/lib/dpkg/status
+dmidecode:
+  Installed: 3.3-3ubuntu0.2
+  Candidate: 3.3-3ubuntu0.2
+  Version table:
+ *** 3.3-3ubuntu0.2 500
+        500 http://archive.ubuntu.com/ubuntu jammy/main amd64 Packages
+        100 /var/lib/dpkg/status
+dmsetup:
+  Installed: 2.03.11-2.1ubuntu5
+  Candidate: 2.03.11-2.1ubuntu5
+  Version table:
+ *** 2.03.11-2.1ubuntu5 500
+        500 http://archive.ubuntu.com/ubuntu jammy/main amd64 Packages
+        100 /var/lib/dpkg/status
+docker-ce:
+  Installed: 5:27.3.1-1~ubuntu.22.04~jammy
+  Candidate: 5:27.3.1-1~ubuntu.22.04~jammy
+  Version table:
+ *** 5:27.3.1-1~ubuntu.22.04~jammy 500
+        500 https://download.docker.com/linux/ubuntu jammy/stable amd64 Packages
+        100 /var/lib/dpkg/status
+     5:27.3.0-1~ubuntu.22.04~jammy 500
+        500 https://download.docker.com/linux/ubuntu jammy/stable amd64 Packages
+dpkg:
+  Installed: 1.21.1ubuntu2.1
+  Candidate: 1.21.1ubuntu2.6
+  Version table:
+     1.21.1ubuntu2.6 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 1.21.1ubuntu2.1 100
+        100 /var/lib/dpkg/status
+e2fsprogs:
+  Installed: 1.46.5-2ubuntu1.1
+  Candidate: 1.46.5-2ubuntu1.1
+  Version table:
+ *** 1.46.5-2ubuntu1.1 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+        100 /var/lib/dpkg/status
+example-metrics-exporter:
+  Installed: 1.4.2
+  Candidate: 1.4.2
+  Version table:
+ *** 1.4.2 100
+        100 /var/lib/dpkg/status
+fdisk:
+  Installed: 2.37.2-4ubuntu3.4
+  Candidate: 2.37.2-4ubuntu3.6
+  Version table:
+     2.37.2-4ubuntu3.6 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 2.37.2-4ubuntu3.4 100
+        100 /var/lib/dpkg/status
+file:
+  Installed: 1:5.41-3ubuntu0.1
+  Candidate: 1:5.41-3ubuntu0.1
+  Version table:
+ *** 1:5.41-3ubuntu0.1 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+        100 /var/lib/dpkg/status
+fontconfig-config:
+  Installed: 2.13.1-4.2ubuntu5
+  Candidate: 2.13.1-4.2ubuntu5
+  Version table:
+ *** 2.13.1-4.2ubuntu5 500
+        500 http://archive.ubuntu.com/ubuntu jammy/main amd64 Packages
+        100 /var/lib/dpkg/status
+gawk:
+  Installed: 1:5.1.0-1ubuntu0.1
+  Candidate: 1:5.1.0-1ubuntu0.2
+  Version table:
+     1:5.1.0-1ubuntu0.2 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 1:5.1.0-1ubuntu0.1 100
+        100 /var/lib/dpkg/status
+gcc-12-base:
+  Installed: 12.3.0-1ubuntu1~22.04.2
+  Candidate: 12.3.0-1ubuntu1~22.04.2
+  Version table:
+ *** 12.3.0-1ubuntu1~22.04.2 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+        100 /var/lib/dpkg/status
+gnupg:
+  Installed: 2.2.27-3ubuntu2.3
+  Candidate: 2.2.27-3ubuntu2.5
+  Version table:
+     2.2.27-3ubuntu2.5 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 2.2.27-3ubuntu2.3 100
+        100 /var/lib/dpkg/status
+gpg:
+  Installed: 2.2.27-3ubuntu2.3
+  Candidate: 2.2.27-3ubuntu2.5
+  Version table:
+     2.2.27-3ubuntu2.5 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 2.2.27-3ubuntu2.3 100
+        100 /var/lib/dpkg/status
+gpg-agent:
+  Installed: 2.2.27-3ubuntu2.3
+  Candidate: 2.2.27-3ubuntu2.5
+  Version table:
+     2.2.27-3ubuntu2.5 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 2.2.27-3ubuntu2.3 100
+        100 /var/lib/dpkg/status
+gpgsm:
+  Installed: 2.2.27-3ubuntu2.3
+  Candidate: 2.2.27-3ubuntu2.5
+  Version table:
+     2.2.27-3ubuntu2.5 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 2.2.27-3ubuntu2.3 100
+        100 /var/lib/dpkg/status
+gpgv:
+  Installed: 2.2.27-3ubuntu2.3
+  Candidate: 2.2.27-3ubuntu2.5
+  Version table:
+     2.2.27-3ubuntu2.5 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 2.2.27-3ubuntu2.3 100
+        100 /var/lib/dpkg/status
+gzip:
+  Installed: 1.10-4ubuntu4
+  Candidate: 1.10-4ubuntu4.2
+  Version table:
+     1.10-4ubuntu4.2 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 1.10-4ubuntu4 100
+        100 /var/lib/dpkg/status
+iptables:
+  Installed: 1.8.7-1ubuntu5.2
+  Candidate: 1.8.7-1ubuntu5.2
+  Version table:
+ *** 1.8.7-1ubuntu5.2 500
+        500 http://archive.ubuntu.com/ubuntu jammy/main amd64 Packages
+        100 /var/lib/dpkg/status
+iputils-ping:
+  Installed: 3:20211215-1ubuntu0.1
+  Candidate: 3:20211215-1ubuntu0.1
+  Version table:
+ *** 3:20211215-1ubuntu0.1 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+        100 /var/lib/dpkg/status
+iputils-tracepath:
+  Installed: 3:20211215-1ubuntu0.1
+  Candidate: 3:20211215-1ubuntu0.1
+  Version table:
+ *** 3:20211215-1ubuntu0.1 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+        100 /var/lib/dpkg/status
+isc-dhcp-client:
+  Installed: 4.4.1-2.3ubuntu2.3
+  Candidate: 4.4.1-2.3ubuntu2.3
+  Version table:
+ *** 4.4.1-2.3ubuntu2.3 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+        100 /var/lib/dpkg/status
+isc-dhcp-common:
+  Installed: 4.4.1-2.3ubuntu2.3
+  Candidate: 4.4.1-2.3ubuntu2.3
+  Version table:
+ *** 4.4.1-2.3ubuntu2.3 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+        100 /var/lib/dpkg/status
+kbd:
+  Installed: 2.3.0-3ubuntu4.22.04
+  Candidate: 2.3.0-3ubuntu4.22.04
+  Version table:
+ *** 2.3.0-3ubuntu4.22.04 500
+        500 http://archive.ubuntu.com/ubuntu jammy/main amd64 Packages
+        100 /var/lib/dpkg/status
+kpartx:
+  Installed: 0.8.8-1ubuntu1.22.04.1
+  Candidate: 0.8.8-1ubuntu1.22.04.1
+  Version table:
+ *** 0.8.8-1ubuntu1.22.04.1 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+        100 /var/lib/dpkg/status
+less:
+  Installed: 590-1ubuntu0.22.04.2
+  Candidate: 590-1ubuntu0.22.04.3
+  Version table:
+     590-1ubuntu0.22.04.3 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 590-1ubuntu0.22.04.2 100
+        100 /var/lib/dpkg/status
+libacl1:
+  Installed: 2.3.1-1
+  Candidate: 2.3.1-1
+  Version table:
+ *** 2.3.1-1 500
+        500 http://archive.ubuntu.com/ubuntu jammy/main amd64 Packages
+        100 /var/lib/dpkg/status
+libapparmor1:
+  Installed: 3.0.4-2ubuntu2.4
+  Candidate: 3.0.4-2ubuntu2.4
+  Version table:
+ *** 3.0.4-2ubuntu2.4 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+        100 /var/lib/dpkg/status
+libapt-pkg6.0:
+  Installed: 2.4.15ubuntu0.1
+  Candidate: 2.4.15ubuntu0.1
+  Version table:
+ *** 2.4.15ubuntu0.1 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+        100 /var/lib/dpkg/status
+libattr1:
+  Installed: 1:2.5.1-1ubuntu0.1
+  Candidate: 1:2.5.1-1ubuntu0.1
+  Version table:
+ *** 1:2.5.1-1ubuntu0.1 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+        100 /var/lib/dpkg/status
+libblkid1:
+  Installed: 2.37.2-4ubuntu3.4
+  Candidate: 2.37.2-4ubuntu3.6
+  Version table:
+     2.37.2-4ubuntu3.6 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 2.37.2-4ubuntu3.4 100
+        100 /var/lib/dpkg/status
+libbrotli1:
+  Installed: 1.0.9-2ubuntu0.1
+  Candidate: 1.0.9-2ubuntu0.1
+  Version table:
+ *** 1.0.9-2ubuntu0.1 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+        100 /var/lib/dpkg/status
+libbz2-1.0:
+  Installed: 1.0.8-5ubuntu0.1
+  Candidate: 1.0.8-5ubuntu0.1
+  Version table:
+ *** 1.0.8-5ubuntu0.1 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+        100 /var/lib/dpkg/status
+libc-bin:
+  Installed: 2.35-0ubuntu3.15
+  Candidate: 2.35-0ubuntu3.18
+  Version table:
+     2.35-0ubuntu3.18 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 2.35-0ubuntu3.15 100
+        100 /var/lib/dpkg/status
+libc6:
+  Installed: 2.35-0ubuntu3.15
+  Candidate: 2.35-0ubuntu3.18
+  Version table:
+     2.35-0ubuntu3.18 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 2.35-0ubuntu3.15 100
+        100 /var/lib/dpkg/status
+libc6:i386:
+  Installed: 2.35-0ubuntu3.15
+  Candidate: 2.35-0ubuntu3.18
+  Version table:
+     2.35-0ubuntu3.18 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 2.35-0ubuntu3.15 100
+        100 /var/lib/dpkg/status
+libcap2-bin:
+  Installed: 1:2.44-1ubuntu0.22.04.2
+  Candidate: 1:2.44-1ubuntu0.22.04.3
+  Version table:
+     1:2.44-1ubuntu0.22.04.3 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 1:2.44-1ubuntu0.22.04.2 100
+        100 /var/lib/dpkg/status
+libcap2:
+  Installed: 1:2.44-1ubuntu0.22.04.2
+  Candidate: 1:2.44-1ubuntu0.22.04.3
+  Version table:
+     1:2.44-1ubuntu0.22.04.3 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 1:2.44-1ubuntu0.22.04.2 100
+        100 /var/lib/dpkg/status
+libcom-err2:
+  Installed: 1.46.5-2ubuntu1.1
+  Candidate: 1.46.5-2ubuntu1.1
+  Version table:
+ *** 1.46.5-2ubuntu1.1 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+        100 /var/lib/dpkg/status
+libcryptsetup12:
+  Installed: 2:2.4.3-1ubuntu1
+  Candidate: 2:2.4.3-1ubuntu1
+  Version table:
+ *** 2:2.4.3-1ubuntu1 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+        100 /var/lib/dpkg/status
+libcurl3-gnutls:
+  Installed: 7.81.0-1ubuntu1.29
+  Candidate: 7.81.0-1ubuntu1.30
+  Version table:
+     7.81.0-1ubuntu1.30 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 7.81.0-1ubuntu1.29 100
+        100 /var/lib/dpkg/status
+libcurl4:
+  Installed: 7.81.0-1ubuntu1.29
+  Candidate: 7.81.0-1ubuntu1.30
+  Version table:
+     7.81.0-1ubuntu1.30 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 7.81.0-1ubuntu1.29 100
+        100 /var/lib/dpkg/status
+libdbus-1-3:
+  Installed: 1.12.20-2ubuntu4.1
+  Candidate: 1.12.20-2ubuntu4.1
+  Version table:
+ *** 1.12.20-2ubuntu4.1 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+        100 /var/lib/dpkg/status
+libdevmapper1.02.1:
+  Installed: 2.03.11-2.1ubuntu5
+  Candidate: 2.03.11-2.1ubuntu5
+  Version table:
+ *** 2.03.11-2.1ubuntu5 500
+        500 http://archive.ubuntu.com/ubuntu jammy/main amd64 Packages
+        100 /var/lib/dpkg/status
+libexpat1:
+  Installed: 2.4.7-1ubuntu0.9
+  Candidate: 2.4.7-1ubuntu0.10
+  Version table:
+     2.4.7-1ubuntu0.10 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 2.4.7-1ubuntu0.9 100
+        100 /var/lib/dpkg/status
+libext2fs2:
+  Installed: 1.46.5-2ubuntu1.1
+  Candidate: 1.46.5-2ubuntu1.1
+  Version table:
+ *** 1.46.5-2ubuntu1.1 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+        100 /var/lib/dpkg/status
+libfdisk1:
+  Installed: 2.37.2-4ubuntu3.4
+  Candidate: 2.37.2-4ubuntu3.6
+  Version table:
+     2.37.2-4ubuntu3.6 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 2.37.2-4ubuntu3.4 100
+        100 /var/lib/dpkg/status
+libfontconfig1:
+  Installed: 2.13.1-4.2ubuntu5
+  Candidate: 2.13.1-4.2ubuntu5
+  Version table:
+ *** 2.13.1-4.2ubuntu5 500
+        500 http://archive.ubuntu.com/ubuntu jammy/main amd64 Packages
+        100 /var/lib/dpkg/status
+libfreetype6:
+  Installed: 2.11.1+dfsg-1ubuntu0.3
+  Candidate: 2.11.1+dfsg-1ubuntu0.4
+  Version table:
+     2.11.1+dfsg-1ubuntu0.4 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 2.11.1+dfsg-1ubuntu0.3 100
+        100 /var/lib/dpkg/status
+libgcc-s1:
+  Installed: 12.3.0-1ubuntu1~22.04.2
+  Candidate: 12.3.0-1ubuntu1~22.04.2
+  Version table:
+ *** 12.3.0-1ubuntu1~22.04.2 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+        100 /var/lib/dpkg/status
+libgcrypt20:
+  Installed: 1.9.4-3ubuntu3.2
+  Candidate: 1.9.4-3ubuntu3.3
+  Version table:
+     1.9.4-3ubuntu3.3 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 1.9.4-3ubuntu3.2 100
+        100 /var/lib/dpkg/status
+libgd3:
+  Installed: 2.3.0-2ubuntu1
+  Candidate: 2.3.0-2ubuntu2.3
+  Version table:
+     2.3.0-2ubuntu2.3 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 2.3.0-2ubuntu1 100
+        100 /var/lib/dpkg/status
+libglib2.0-0:
+  Installed: 2.72.4-0ubuntu2.9
+  Candidate: 2.72.4-0ubuntu2.10
+  Version table:
+     2.72.4-0ubuntu2.10 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 2.72.4-0ubuntu2.9 100
+        100 /var/lib/dpkg/status
+libglib2.0-data:
+  Installed: 2.72.4-0ubuntu2.9
+  Candidate: 2.72.4-0ubuntu2.10
+  Version table:
+     2.72.4-0ubuntu2.10 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 2.72.4-0ubuntu2.9 100
+        100 /var/lib/dpkg/status
+libgnutls30:
+  Installed: 3.7.3-4ubuntu1.8
+  Candidate: 3.7.3-4ubuntu1.9
+  Version table:
+     3.7.3-4ubuntu1.9 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 3.7.3-4ubuntu1.8 100
+        100 /var/lib/dpkg/status
+libgpgme11:
+  Installed: 1.16.0-1.2ubuntu4.2
+  Candidate: 1.16.0-1.2ubuntu4.2
+  Version table:
+ *** 1.16.0-1.2ubuntu4.2 500
+        500 http://archive.ubuntu.com/ubuntu jammy/main amd64 Packages
+        100 /var/lib/dpkg/status
+libgssapi-krb5-2:
+  Installed: 1.19.2-2ubuntu0.8
+  Candidate: 1.19.2-2ubuntu0.12
+  Version table:
+     1.19.2-2ubuntu0.12 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 1.19.2-2ubuntu0.8 100
+        100 /var/lib/dpkg/status
+libip4tc2:
+  Installed: 1.8.7-1ubuntu5.2
+  Candidate: 1.8.7-1ubuntu5.2
+  Version table:
+ *** 1.8.7-1ubuntu5.2 500
+        500 http://archive.ubuntu.com/ubuntu jammy/main amd64 Packages
+        100 /var/lib/dpkg/status
+libip6tc2:
+  Installed: 1.8.7-1ubuntu5.2
+  Candidate: 1.8.7-1ubuntu5.2
+  Version table:
+ *** 1.8.7-1ubuntu5.2 500
+        500 http://archive.ubuntu.com/ubuntu jammy/main amd64 Packages
+        100 /var/lib/dpkg/status
+libjbig0:
+  Installed: 2.1-3.1ubuntu0.22.04.1
+  Candidate: 2.1-3.1ubuntu0.22.04.1
+  Version table:
+ *** 2.1-3.1ubuntu0.22.04.1 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+        100 /var/lib/dpkg/status
+libjpeg-turbo8:
+  Installed: 2.1.2-0ubuntu1
+  Candidate: 2.1.2-0ubuntu1
+  Version table:
+ *** 2.1.2-0ubuntu1 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+        100 /var/lib/dpkg/status
+libjson-c5:
+  Installed: 0.15-3~ubuntu1.22.04.2
+  Candidate: 0.15-3~ubuntu1.22.04.2
+  Version table:
+ *** 0.15-3~ubuntu1.22.04.2 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+        100 /var/lib/dpkg/status
+libk5crypto3:
+  Installed: 1.19.2-2ubuntu0.8
+  Candidate: 1.19.2-2ubuntu0.12
+  Version table:
+     1.19.2-2ubuntu0.12 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 1.19.2-2ubuntu0.8 100
+        100 /var/lib/dpkg/status
+libkrb5-3:
+  Installed: 1.19.2-2ubuntu0.8
+  Candidate: 1.19.2-2ubuntu0.12
+  Version table:
+     1.19.2-2ubuntu0.12 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 1.19.2-2ubuntu0.8 100
+        100 /var/lib/dpkg/status
+libkrb5support0:
+  Installed: 1.19.2-2ubuntu0.8
+  Candidate: 1.19.2-2ubuntu0.12
+  Version table:
+     1.19.2-2ubuntu0.12 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 1.19.2-2ubuntu0.8 100
+        100 /var/lib/dpkg/status
+libldap-2.5-0:
+  Installed: 2.5.11+dfsg-1~exp1ubuntu3.1
+  Candidate: 2.5.16+dfsg-0ubuntu0.22.04.2
+  Version table:
+     2.5.16+dfsg-0ubuntu0.22.04.2 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 2.5.11+dfsg-1~exp1ubuntu3.1 100
+        100 /var/lib/dpkg/status
+libldap-common:
+  Installed: 2.5.11+dfsg-1~exp1ubuntu3.1
+  Candidate: 2.5.16+dfsg-0ubuntu0.22.04.2
+  Version table:
+     2.5.16+dfsg-0ubuntu0.22.04.2 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 2.5.11+dfsg-1~exp1ubuntu3.1 100
+        100 /var/lib/dpkg/status
+liblz4-1:
+  Installed: 1.9.3-2build2
+  Candidate: 1.9.3-2build2
+  Version table:
+ *** 1.9.3-2build2 500
+        500 http://archive.ubuntu.com/ubuntu jammy/main amd64 Packages
+        100 /var/lib/dpkg/status
+liblzma5:
+  Installed: 5.2.5-2ubuntu1
+  Candidate: 5.2.5-2ubuntu1.1
+  Version table:
+     5.2.5-2ubuntu1.1 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 5.2.5-2ubuntu1 100
+        100 /var/lib/dpkg/status
+libmagic-mgc:
+  Installed: 1:5.41-3ubuntu0.1
+  Candidate: 1:5.41-3ubuntu0.1
+  Version table:
+ *** 1:5.41-3ubuntu0.1 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+        100 /var/lib/dpkg/status
+libmagic1:
+  Installed: 1:5.41-3ubuntu0.1
+  Candidate: 1:5.41-3ubuntu0.1
+  Version table:
+ *** 1:5.41-3ubuntu0.1 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+        100 /var/lib/dpkg/status
+libmount1:
+  Installed: 2.37.2-4ubuntu3.4
+  Candidate: 2.37.2-4ubuntu3.6
+  Version table:
+     2.37.2-4ubuntu3.6 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 2.37.2-4ubuntu3.4 100
+        100 /var/lib/dpkg/status
+libncurses6:
+  Installed: 6.3-2ubuntu0.2
+  Candidate: 6.3-2ubuntu0.3
+  Version table:
+     6.3-2ubuntu0.3 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 6.3-2ubuntu0.2 100
+        100 /var/lib/dpkg/status
+libncursesw6:
+  Installed: 6.3-2ubuntu0.2
+  Candidate: 6.3-2ubuntu0.3
+  Version table:
+     6.3-2ubuntu0.3 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 6.3-2ubuntu0.2 100
+        100 /var/lib/dpkg/status
+libnetplan0:
+  Installed: 0.106.1-7ubuntu0.22.04.3
+  Candidate: 0.106.1-7ubuntu0.22.04.3
+  Version table:
+ *** 0.106.1-7ubuntu0.22.04.3 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+        100 /var/lib/dpkg/status
+libnghttp2-14:
+  Installed: 1.43.0-1ubuntu0.3
+  Candidate: 1.43.0-1ubuntu0.4
+  Version table:
+     1.43.0-1ubuntu0.4 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 1.43.0-1ubuntu0.3 100
+        100 /var/lib/dpkg/status
+libnginx-mod-http-geoip2:
+  Installed: 1.18.0-6ubuntu14
+  Candidate: 1.18.0-6ubuntu14.24
+  Version table:
+     1.18.0-6ubuntu14.24 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 1.18.0-6ubuntu14 500
+        500 http://archive.ubuntu.com/ubuntu jammy/main amd64 Packages
+        100 /var/lib/dpkg/status
+libnginx-mod-http-image-filter:
+  Installed: 1.18.0-6ubuntu14
+  Candidate: 1.18.0-6ubuntu14.24
+  Version table:
+     1.18.0-6ubuntu14.24 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 1.18.0-6ubuntu14 500
+        500 http://archive.ubuntu.com/ubuntu jammy/main amd64 Packages
+        100 /var/lib/dpkg/status
+libnginx-mod-http-xslt-filter:
+  Installed: 1.18.0-6ubuntu14
+  Candidate: 1.18.0-6ubuntu14.24
+  Version table:
+     1.18.0-6ubuntu14.24 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 1.18.0-6ubuntu14 500
+        500 http://archive.ubuntu.com/ubuntu jammy/main amd64 Packages
+        100 /var/lib/dpkg/status
+libnginx-mod-mail:
+  Installed: 1.18.0-6ubuntu14
+  Candidate: 1.18.0-6ubuntu14.24
+  Version table:
+     1.18.0-6ubuntu14.24 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 1.18.0-6ubuntu14 500
+        500 http://archive.ubuntu.com/ubuntu jammy/main amd64 Packages
+        100 /var/lib/dpkg/status
+libnginx-mod-stream-geoip2:
+  Installed: 1.18.0-6ubuntu14
+  Candidate: 1.18.0-6ubuntu14.24
+  Version table:
+     1.18.0-6ubuntu14.24 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 1.18.0-6ubuntu14 500
+        500 http://archive.ubuntu.com/ubuntu jammy/main amd64 Packages
+        100 /var/lib/dpkg/status
+libnginx-mod-stream:
+  Installed: 1.18.0-6ubuntu14
+  Candidate: 1.18.0-6ubuntu14.24
+  Version table:
+     1.18.0-6ubuntu14.24 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 1.18.0-6ubuntu14 500
+        500 http://archive.ubuntu.com/ubuntu jammy/main amd64 Packages
+        100 /var/lib/dpkg/status
+libnss-systemd:
+  Installed: 249.11-0ubuntu3.21
+  Candidate: 249.11-0ubuntu3.22
+  Version table:
+     249.11-0ubuntu3.22 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 249.11-0ubuntu3.21 100
+        100 /var/lib/dpkg/status
+libp11-kit0:
+  Installed: 0.24.0-6ubuntu0.1
+  Candidate: 0.24.0-6ubuntu0.1
+  Version table:
+ *** 0.24.0-6ubuntu0.1 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+        100 /var/lib/dpkg/status
+libpam-modules-bin:
+  Installed: 1.4.0-11ubuntu2.6
+  Candidate: 1.4.0-11ubuntu2.7
+  Version table:
+     1.4.0-11ubuntu2.7 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 1.4.0-11ubuntu2.6 100
+        100 /var/lib/dpkg/status
+libpam-modules:
+  Installed: 1.4.0-11ubuntu2.6
+  Candidate: 1.4.0-11ubuntu2.7
+  Version table:
+     1.4.0-11ubuntu2.7 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 1.4.0-11ubuntu2.6 100
+        100 /var/lib/dpkg/status
+libpam-runtime:
+  Installed: 1.4.0-11ubuntu2.6
+  Candidate: 1.4.0-11ubuntu2.7
+  Version table:
+     1.4.0-11ubuntu2.7 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 1.4.0-11ubuntu2.6 100
+        100 /var/lib/dpkg/status
+libpam-systemd:
+  Installed: 249.11-0ubuntu3.21
+  Candidate: 249.11-0ubuntu3.22
+  Version table:
+     249.11-0ubuntu3.22 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 249.11-0ubuntu3.21 100
+        100 /var/lib/dpkg/status
+libpam0g:
+  Installed: 1.4.0-11ubuntu2.6
+  Candidate: 1.4.0-11ubuntu2.7
+  Version table:
+     1.4.0-11ubuntu2.7 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 1.4.0-11ubuntu2.6 100
+        100 /var/lib/dpkg/status
+libpcre2-8-0:
+  Installed: 10.39-3ubuntu0.1
+  Candidate: 10.39-3ubuntu0.2
+  Version table:
+     10.39-3ubuntu0.2 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 10.39-3ubuntu0.1 100
+        100 /var/lib/dpkg/status
+libpcre3:
+  Installed: 2:8.39-13ubuntu0.22.04.1
+  Candidate: 2:8.39-13ubuntu0.22.04.1
+  Version table:
+ *** 2:8.39-13ubuntu0.22.04.1 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+        100 /var/lib/dpkg/status
+libperl5.34:
+  Installed: 5.34.0-3ubuntu1.9
+  Candidate: 5.34.0-3ubuntu1.10
+  Version table:
+     5.34.0-3ubuntu1.10 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 5.34.0-3ubuntu1.9 100
+        100 /var/lib/dpkg/status
+libpng16-16:
+  Installed: 1.6.37-3ubuntu0.6
+  Candidate: 1.6.37-3ubuntu0.7
+  Version table:
+     1.6.37-3ubuntu0.7 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 1.6.37-3ubuntu0.6 100
+        100 /var/lib/dpkg/status
+libpolkit-gobject-1-0:
+  Installed: 0.105-33ubuntu0.1
+  Candidate: 0.105-33ubuntu0.2
+  Version table:
+     0.105-33ubuntu0.2 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 0.105-33ubuntu0.1 100
+        100 /var/lib/dpkg/status
+libprocps8:
+  Installed: 2:3.3.17-6ubuntu2.1
+  Candidate: 2:3.3.17-6ubuntu2.1
+  Version table:
+ *** 2:3.3.17-6ubuntu2.1 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+        100 /var/lib/dpkg/status
+libpython3.10-minimal:
+  Installed: 3.10.12-1~22.04.16
+  Candidate: 3.10.12-1~22.04.18
+  Version table:
+     3.10.12-1~22.04.18 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 3.10.12-1~22.04.16 100
+        100 /var/lib/dpkg/status
+libpython3.10-stdlib:
+  Installed: 3.10.12-1~22.04.16
+  Candidate: 3.10.12-1~22.04.18
+  Version table:
+     3.10.12-1~22.04.18 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 3.10.12-1~22.04.16 100
+        100 /var/lib/dpkg/status
+libpython3.10:
+  Installed: 3.10.12-1~22.04.16
+  Candidate: 3.10.12-1~22.04.18
+  Version table:
+     3.10.12-1~22.04.18 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 3.10.12-1~22.04.16 100
+        100 /var/lib/dpkg/status
+libsasl2-2:
+  Installed: 2.1.27+dfsg2-3ubuntu1
+  Candidate: 2.1.27+dfsg2-3ubuntu1
+  Version table:
+ *** 2.1.27+dfsg2-3ubuntu1 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+        100 /var/lib/dpkg/status
+libsasl2-modules-db:
+  Installed: 2.1.27+dfsg2-3ubuntu1
+  Candidate: 2.1.27+dfsg2-3ubuntu1
+  Version table:
+ *** 2.1.27+dfsg2-3ubuntu1 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+        100 /var/lib/dpkg/status
+libsmartcols1:
+  Installed: 2.37.2-4ubuntu3.4
+  Candidate: 2.37.2-4ubuntu3.6
+  Version table:
+     2.37.2-4ubuntu3.6 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 2.37.2-4ubuntu3.4 100
+        100 /var/lib/dpkg/status
+libsqlite3-0:
+  Installed: 3.37.2-2ubuntu0.7
+  Candidate: 3.37.2-2ubuntu0.8
+  Version table:
+     3.37.2-2ubuntu0.8 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 3.37.2-2ubuntu0.7 100
+        100 /var/lib/dpkg/status
+libss2:
+  Installed: 1.46.5-2ubuntu1.1
+  Candidate: 1.46.5-2ubuntu1.1
+  Version table:
+ *** 1.46.5-2ubuntu1.1 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+        100 /var/lib/dpkg/status
+libssh-4:
+  Installed: 0.9.6-2ubuntu0.22.04.7
+  Candidate: 0.9.6-2ubuntu0.22.04.8
+  Version table:
+     0.9.6-2ubuntu0.22.04.8 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 0.9.6-2ubuntu0.22.04.7 100
+        100 /var/lib/dpkg/status
+libssl3:
+  Installed: 3.0.2-0ubuntu1.29
+  Candidate: 3.0.2-0ubuntu1.30
+  Version table:
+     3.0.2-0ubuntu1.30 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 3.0.2-0ubuntu1.29 100
+        100 /var/lib/dpkg/status
+libstdc++6:
+  Installed: 12.3.0-1ubuntu1~22.04.2
+  Candidate: 12.3.0-1ubuntu1~22.04.2
+  Version table:
+ *** 12.3.0-1ubuntu1~22.04.2 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+        100 /var/lib/dpkg/status
+libsystemd0:
+  Installed: 249.11-0ubuntu3.21
+  Candidate: 249.11-0ubuntu3.22
+  Version table:
+     249.11-0ubuntu3.22 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 249.11-0ubuntu3.21 100
+        100 /var/lib/dpkg/status
+libtasn1-6:
+  Installed: 4.18.0-4ubuntu0.1
+  Candidate: 4.18.0-4ubuntu0.2
+  Version table:
+     4.18.0-4ubuntu0.2 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 4.18.0-4ubuntu0.1 100
+        100 /var/lib/dpkg/status
+libtiff5:
+  Installed: 4.3.0-6ubuntu0.14
+  Candidate: 2024-08-16
+  Version table:
+     2024-08-16 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 4.3.0-6ubuntu0.14 100
+        100 /var/lib/dpkg/status
+libtinfo6:
+  Installed: 6.3-2ubuntu0.2
+  Candidate: 6.3-2ubuntu0.3
+  Version table:
+     6.3-2ubuntu0.3 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 6.3-2ubuntu0.2 100
+        100 /var/lib/dpkg/status
+libudev1:
+  Installed: 249.11-0ubuntu3.21
+  Candidate: 249.11-0ubuntu3.22
+  Version table:
+     249.11-0ubuntu3.22 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 249.11-0ubuntu3.21 100
+        100 /var/lib/dpkg/status
+libuuid1:
+  Installed: 2.37.2-4ubuntu3.4
+  Candidate: 2.37.2-4ubuntu3.6
+  Version table:
+     2.37.2-4ubuntu3.6 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 2.37.2-4ubuntu3.4 100
+        100 /var/lib/dpkg/status
+libwebp7:
+  Installed: 1.2.2-2ubuntu0.22.04.1
+  Candidate: 1.2.2-2ubuntu0.22.04.2
+  Version table:
+     1.2.2-2ubuntu0.22.04.2 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 1.2.2-2ubuntu0.22.04.1 100
+        100 /var/lib/dpkg/status
+libx11-6:
+  Installed: 2:1.7.5-1ubuntu0.3
+  Candidate: 2:1.7.5-1ubuntu0.4
+  Version table:
+     2:1.7.5-1ubuntu0.4 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 2:1.7.5-1ubuntu0.3 100
+        100 /var/lib/dpkg/status
+libx11-data:
+  Installed: 2:1.7.5-1ubuntu0.3
+  Candidate: 2:1.7.5-1ubuntu0.4
+  Version table:
+     2:1.7.5-1ubuntu0.4 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 2:1.7.5-1ubuntu0.3 100
+        100 /var/lib/dpkg/status
+libxml2:
+  Installed: 2.9.13+dfsg-1ubuntu0.13
+  Candidate: 2.9.13+dfsg-1ubuntu0.14
+  Version table:
+     2.9.13+dfsg-1ubuntu0.14 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 2.9.13+dfsg-1ubuntu0.13 100
+        100 /var/lib/dpkg/status
+libxpm4:
+  Installed: 1:3.5.12-1ubuntu0.22.04.3
+  Candidate: 1:3.5.12-1ubuntu0.22.04.4
+  Version table:
+     1:3.5.12-1ubuntu0.22.04.4 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 1:3.5.12-1ubuntu0.22.04.3 100
+        100 /var/lib/dpkg/status
+libxslt1.1:
+  Installed: 1.1.34-4ubuntu0.22.04.4
+  Candidate: 1.1.34-4ubuntu0.22.04.5
+  Version table:
+     1.1.34-4ubuntu0.22.04.5 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 1.1.34-4ubuntu0.22.04.4 100
+        100 /var/lib/dpkg/status
+libxtables12:
+  Installed: 1.8.7-1ubuntu5.2
+  Candidate: 1.8.7-1ubuntu5.2
+  Version table:
+ *** 1.8.7-1ubuntu5.2 500
+        500 http://archive.ubuntu.com/ubuntu jammy/main amd64 Packages
+        100 /var/lib/dpkg/status
+libzstd1:
+  Installed: 1.4.8+dfsg-3build1
+  Candidate: 1.4.8+dfsg-3build1
+  Version table:
+ *** 1.4.8+dfsg-3build1 500
+        500 http://archive.ubuntu.com/ubuntu jammy/main amd64 Packages
+        100 /var/lib/dpkg/status
+linux-headers-5.15.0-203:
+  Installed: 5.15.0-203.213
+  Candidate: 5.15.0-204.214
+  Version table:
+     5.15.0-204.214 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 5.15.0-203.213 100
+        100 /var/lib/dpkg/status
+linux-headers-5.15.0-203-generic:
+  Installed: 5.15.0-203.213
+  Candidate: 5.15.0-204.214
+  Version table:
+     5.15.0-204.214 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 5.15.0-203.213 100
+        100 /var/lib/dpkg/status
+linux-image-5.15.0-203-generic:
+  Installed: 5.15.0-203.213
+  Candidate: 5.15.0-203.213
+  Version table:
+ *** 5.15.0-203.213 500
+        500 http://archive.ubuntu.com/ubuntu jammy/main amd64 Packages
+        100 /var/lib/dpkg/status
+linux-modules-5.15.0-203-generic:
+  Installed: 5.15.0-203.213
+  Candidate: 5.15.0-204.214
+  Version table:
+     5.15.0-204.214 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 5.15.0-203.213 100
+        100 /var/lib/dpkg/status
+locales:
+  Installed: 2.35-0ubuntu3.15
+  Candidate: 2.35-0ubuntu3.18
+  Version table:
+     2.35-0ubuntu3.18 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 2.35-0ubuntu3.15 100
+        100 /var/lib/dpkg/status
+login:
+  Installed: 1:4.8.1-2ubuntu2.1
+  Candidate: 1:4.8.1-2ubuntu2.2
+  Version table:
+     1:4.8.1-2ubuntu2.2 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 1:4.8.1-2ubuntu2.1 100
+        100 /var/lib/dpkg/status
+logrotate:
+  Installed: 3.19.0-1ubuntu1.1
+  Candidate: 3.19.0-1ubuntu1.1
+  Version table:
+ *** 3.19.0-1ubuntu1.1 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+        100 /var/lib/dpkg/status
+logsave:
+  Installed: 1.46.5-2ubuntu1.1
+  Candidate: 1.46.5-2ubuntu1.1
+  Version table:
+ *** 1.46.5-2ubuntu1.1 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+        100 /var/lib/dpkg/status
+lvm2:
+  Installed: 2.03.11-2.1ubuntu5
+  Candidate: 2.03.11-2.1ubuntu5
+  Version table:
+ *** 2.03.11-2.1ubuntu5 500
+        500 http://archive.ubuntu.com/ubuntu jammy/main amd64 Packages
+        100 /var/lib/dpkg/status
+mount:
+  Installed: 2.37.2-4ubuntu3.4
+  Candidate: 2.37.2-4ubuntu3.6
+  Version table:
+     2.37.2-4ubuntu3.6 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 2.37.2-4ubuntu3.4 100
+        100 /var/lib/dpkg/status
+multipath-tools:
+  Installed: 0.8.8-1ubuntu1.22.04.1
+  Candidate: 0.8.8-1ubuntu1.22.04.1
+  Version table:
+ *** 0.8.8-1ubuntu1.22.04.1 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+        100 /var/lib/dpkg/status
+ncurses-base:
+  Installed: 6.3-2ubuntu0.2
+  Candidate: 6.3-2ubuntu0.3
+  Version table:
+     6.3-2ubuntu0.3 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 6.3-2ubuntu0.2 100
+        100 /var/lib/dpkg/status
+ncurses-bin:
+  Installed: 6.3-2ubuntu0.2
+  Candidate: 6.3-2ubuntu0.3
+  Version table:
+     6.3-2ubuntu0.3 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 6.3-2ubuntu0.2 100
+        100 /var/lib/dpkg/status
+needrestart:
+  Installed: 3.5-5ubuntu2.2
+  Candidate: 3.5-5ubuntu2.6
+  Version table:
+     3.5-5ubuntu2.6 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 3.5-5ubuntu2.2 100
+        100 /var/lib/dpkg/status
+netplan.io:
+  Installed: 0.106.1-7ubuntu0.22.04.3
+  Candidate: 0.106.1-7ubuntu0.22.04.3
+  Version table:
+ *** 0.106.1-7ubuntu0.22.04.3 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+        100 /var/lib/dpkg/status
+networkd-dispatcher:
+  Installed: 2.1-2ubuntu0.22.04.1
+  Candidate: 2.1-2ubuntu0.22.04.2
+  Version table:
+     2.1-2ubuntu0.22.04.2 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 2.1-2ubuntu0.22.04.1 100
+        100 /var/lib/dpkg/status
+nginx:
+  Installed: 1.18.0-6ubuntu14
+  Candidate: 1.18.0-6ubuntu14.24
+  Version table:
+     1.18.0-6ubuntu14.24 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 1.18.0-6ubuntu14 500
+        500 http://archive.ubuntu.com/ubuntu jammy/main amd64 Packages
+        100 /var/lib/dpkg/status
+nginx-common:
+  Installed: 1.18.0-6ubuntu14.1
+  Candidate: 1.18.0-6ubuntu14.24
+  Version table:
+     1.18.0-6ubuntu14.24 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 1.18.0-6ubuntu14.1 100
+        100 /var/lib/dpkg/status
+nginx-core:
+  Installed: 1.18.0-6ubuntu14
+  Candidate: 1.18.0-6ubuntu14.24
+  Version table:
+     1.18.0-6ubuntu14.24 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 1.18.0-6ubuntu14 500
+        500 http://archive.ubuntu.com/ubuntu jammy/main amd64 Packages
+        100 /var/lib/dpkg/status
+open-iscsi:
+  Installed: 2.1.5-1ubuntu1.3
+  Candidate: 2.1.5-1ubuntu1.3
+  Version table:
+ *** 2.1.5-1ubuntu1.3 500
+        500 http://archive.ubuntu.com/ubuntu jammy/main amd64 Packages
+        100 /var/lib/dpkg/status
+openssh-client:
+  Installed: 1:8.9p1-3ubuntu0.17
+  Candidate: 1:8.9p1-3ubuntu0.18
+  Version table:
+     1:8.9p1-3ubuntu0.18 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 1:8.9p1-3ubuntu0.17 100
+        100 /var/lib/dpkg/status
+openssh-server:
+  Installed: 1:8.9p1-3ubuntu0.17
+  Candidate: 1:8.9p1-3ubuntu0.18
+  Version table:
+     1:8.9p1-3ubuntu0.18 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 1:8.9p1-3ubuntu0.17 100
+        100 /var/lib/dpkg/status
+openssh-sftp-server:
+  Installed: 1:8.9p1-3ubuntu0.17
+  Candidate: 1:8.9p1-3ubuntu0.18
+  Version table:
+     1:8.9p1-3ubuntu0.18 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 1:8.9p1-3ubuntu0.17 100
+        100 /var/lib/dpkg/status
+openssl:
+  Installed: 3.0.2-0ubuntu1.29
+  Candidate: 3.0.2-0ubuntu1.30
+  Version table:
+     3.0.2-0ubuntu1.30 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 3.0.2-0ubuntu1.29 100
+        100 /var/lib/dpkg/status
+passwd:
+  Installed: 1:4.8.1-2ubuntu2.1
+  Candidate: 1:4.8.1-2ubuntu2.2
+  Version table:
+     1:4.8.1-2ubuntu2.2 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 1:4.8.1-2ubuntu2.1 100
+        100 /var/lib/dpkg/status
+perl:
+  Installed: 5.34.0-3ubuntu1.9
+  Candidate: 5.34.0-3ubuntu1.10
+  Version table:
+     5.34.0-3ubuntu1.10 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 5.34.0-3ubuntu1.9 100
+        100 /var/lib/dpkg/status
+perl-base:
+  Installed: 5.34.0-3ubuntu1.9
+  Candidate: 5.34.0-3ubuntu1.10
+  Version table:
+     5.34.0-3ubuntu1.10 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 5.34.0-3ubuntu1.9 100
+        100 /var/lib/dpkg/status
+perl-modules-5.34:
+  Installed: 5.34.0-3ubuntu1.9
+  Candidate: 5.34.0-3ubuntu1.10
+  Version table:
+     5.34.0-3ubuntu1.10 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 5.34.0-3ubuntu1.9 100
+        100 /var/lib/dpkg/status
+policykit-1:
+  Installed: 0.105-33ubuntu0.1
+  Candidate: 0.105-33ubuntu0.2
+  Version table:
+     0.105-33ubuntu0.2 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 0.105-33ubuntu0.1 100
+        100 /var/lib/dpkg/status
+procps:
+  Installed: 2:3.3.17-6ubuntu2.1
+  Candidate: 2:3.3.17-6ubuntu2.1
+  Version table:
+ *** 2:3.3.17-6ubuntu2.1 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+        100 /var/lib/dpkg/status
+python3-apport:
+  Installed: 2.20.11-0ubuntu82.4
+  Candidate: 2.20.11-0ubuntu82.7
+  Version table:
+     2.20.11-0ubuntu82.7 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 2.20.11-0ubuntu82.4 100
+        100 /var/lib/dpkg/status
+python3-cryptography:
+  Installed: 3.4.8-1ubuntu2.2
+  Candidate: 3.4.8-1ubuntu2.3
+  Version table:
+     3.4.8-1ubuntu2.3 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 3.4.8-1ubuntu2.2 100
+        100 /var/lib/dpkg/status
+python3-jinja2:
+  Installed: 3.0.3-1ubuntu0.3
+  Candidate: 3.0.3-1ubuntu0.4
+  Version table:
+     3.0.3-1ubuntu0.4 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 3.0.3-1ubuntu0.3 100
+        100 /var/lib/dpkg/status
+python3-jwt:
+  Installed: 2.3.0-1ubuntu0.7
+  Candidate: 2.3.0-1ubuntu0.8
+  Version table:
+     2.3.0-1ubuntu0.8 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 2.3.0-1ubuntu0.7 100
+        100 /var/lib/dpkg/status
+python3-problem-report:
+  Installed: 2.20.11-0ubuntu82.4
+  Candidate: 2.20.11-0ubuntu82.7
+  Version table:
+     2.20.11-0ubuntu82.7 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 2.20.11-0ubuntu82.4 100
+        100 /var/lib/dpkg/status
+python3-requests:
+  Installed: 2.25.1+dfsg-2ubuntu0.3
+  Candidate: 2.25.1+dfsg-2ubuntu0.4
+  Version table:
+     2.25.1+dfsg-2ubuntu0.4 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 2.25.1+dfsg-2ubuntu0.3 100
+        100 /var/lib/dpkg/status
+python3-urllib3:
+  Installed: 1.26.5-1~exp1ubuntu0.7
+  Candidate: 1.26.5-1~exp1ubuntu0.8
+  Version table:
+     1.26.5-1~exp1ubuntu0.8 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 1.26.5-1~exp1ubuntu0.7 100
+        100 /var/lib/dpkg/status
+python3.10:
+  Installed: 3.10.12-1~22.04.16
+  Candidate: 3.10.12-1~22.04.18
+  Version table:
+     3.10.12-1~22.04.18 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 3.10.12-1~22.04.16 100
+        100 /var/lib/dpkg/status
+python3.10-minimal:
+  Installed: 3.10.12-1~22.04.16
+  Candidate: 3.10.12-1~22.04.18
+  Version table:
+     3.10.12-1~22.04.18 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 3.10.12-1~22.04.16 100
+        100 /var/lib/dpkg/status
+rsync:
+  Installed: 3.2.7-0ubuntu0.22.04.3
+  Candidate: 3.2.7-0ubuntu0.22.04.6
+  Version table:
+     3.2.7-0ubuntu0.22.04.6 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 3.2.7-0ubuntu0.22.04.3 100
+        100 /var/lib/dpkg/status
+rsyslog:
+  Installed: 8.2112.0-2ubuntu2.4
+  Candidate: 8.2112.0-2ubuntu2.5
+  Version table:
+     8.2112.0-2ubuntu2.5 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 8.2112.0-2ubuntu2.4 100
+        100 /var/lib/dpkg/status
+sed:
+  Installed: 4.8-1ubuntu2.1
+  Candidate: 4.8-1ubuntu2.1
+  Version table:
+ *** 4.8-1ubuntu2.1 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+        100 /var/lib/dpkg/status
+snapd:
+  Installed: 2.73+ubuntu22.04.1
+  Candidate: 2.76+ubuntu22.04.1
+  Version table:
+     2.76+ubuntu22.04.1 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 2.73+ubuntu22.04.1 100
+        100 /var/lib/dpkg/status
+sudo:
+  Installed: 1.9.9-1ubuntu2.6
+  Candidate: 1.9.9-1ubuntu2.7
+  Version table:
+     1.9.9-1ubuntu2.7 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 1.9.9-1ubuntu2.6 100
+        100 /var/lib/dpkg/status
+systemd:
+  Installed: 249.11-0ubuntu3.21
+  Candidate: 249.11-0ubuntu3.22
+  Version table:
+     249.11-0ubuntu3.22 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 249.11-0ubuntu3.21 100
+        100 /var/lib/dpkg/status
+systemd-sysv:
+  Installed: 249.11-0ubuntu3.21
+  Candidate: 249.11-0ubuntu3.22
+  Version table:
+     249.11-0ubuntu3.22 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 249.11-0ubuntu3.21 100
+        100 /var/lib/dpkg/status
+systemd-timesyncd:
+  Installed: 249.11-0ubuntu3.21
+  Candidate: 249.11-0ubuntu3.22
+  Version table:
+     249.11-0ubuntu3.22 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 249.11-0ubuntu3.21 100
+        100 /var/lib/dpkg/status
+tar:
+  Installed: 1.34+dfsg-1ubuntu0.1.22.04.4
+  Candidate: 1.34+dfsg-1ubuntu0.1.22.04.6
+  Version table:
+     1.34+dfsg-1ubuntu0.1.22.04.6 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 1.34+dfsg-1ubuntu0.1.22.04.4 100
+        100 /var/lib/dpkg/status
+ubuntu-advantage-tools:
+  Installed: 37.2ubuntu~22.04.1
+  Candidate: 37.2ubuntu~22.04.1
+  Version table:
+ *** 37.2ubuntu~22.04.1 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+        100 /var/lib/dpkg/status
+udev:
+  Installed: 249.11-0ubuntu3.21
+  Candidate: 249.11-0ubuntu3.22
+  Version table:
+     249.11-0ubuntu3.22 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 249.11-0ubuntu3.21 100
+        100 /var/lib/dpkg/status
+util-linux:
+  Installed: 2.37.2-4ubuntu3.4
+  Candidate: 2.37.2-4ubuntu3.6
+  Version table:
+     2.37.2-4ubuntu3.6 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 2.37.2-4ubuntu3.4 100
+        100 /var/lib/dpkg/status
+uuid-runtime:
+  Installed: 2.37.2-4ubuntu3.4
+  Candidate: 2.37.2-4ubuntu3.6
+  Version table:
+     2.37.2-4ubuntu3.6 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 2.37.2-4ubuntu3.4 100
+        100 /var/lib/dpkg/status
+vim:
+  Installed: 2:8.2.3995-1ubuntu2.35
+  Candidate: 2:8.2.3995-1ubuntu2.36
+  Version table:
+     2:8.2.3995-1ubuntu2.36 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 2:8.2.3995-1ubuntu2.35 100
+        100 /var/lib/dpkg/status
+vim-common:
+  Installed: 2:8.2.3995-1ubuntu2.35
+  Candidate: 2:8.2.3995-1ubuntu2.36
+  Version table:
+     2:8.2.3995-1ubuntu2.36 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 2:8.2.3995-1ubuntu2.35 100
+        100 /var/lib/dpkg/status
+vim-runtime:
+  Installed: 2:8.2.3995-1ubuntu2.35
+  Candidate: 2:8.2.3995-1ubuntu2.36
+  Version table:
+     2:8.2.3995-1ubuntu2.36 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 2:8.2.3995-1ubuntu2.35 100
+        100 /var/lib/dpkg/status
+vim-tiny:
+  Installed: 2:8.2.3995-1ubuntu2.35
+  Candidate: 2:8.2.3995-1ubuntu2.36
+  Version table:
+     2:8.2.3995-1ubuntu2.36 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 2:8.2.3995-1ubuntu2.35 100
+        100 /var/lib/dpkg/status
+wget:
+  Installed: 1.21.2-2ubuntu1.3
+  Candidate: 1.21.2-2ubuntu1.4
+  Version table:
+     1.21.2-2ubuntu1.4 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 1.21.2-2ubuntu1.3 100
+        100 /var/lib/dpkg/status
+xxd:
+  Installed: 2:8.2.3995-1ubuntu2.35
+  Candidate: 2:8.2.3995-1ubuntu2.36
+  Version table:
+     2:8.2.3995-1ubuntu2.36 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 2:8.2.3995-1ubuntu2.35 100
+        100 /var/lib/dpkg/status
+xz-utils:
+  Installed: 5.2.5-2ubuntu1
+  Candidate: 5.2.5-2ubuntu1.1
+  Version table:
+     5.2.5-2ubuntu1.1 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 5.2.5-2ubuntu1 100
+        100 /var/lib/dpkg/status
+zlib1g:
+  Installed: 1:1.2.11.dfsg-2ubuntu9
+  Candidate: 1:1.2.11.dfsg-2ubuntu9.2
+  Version table:
+     1:1.2.11.dfsg-2ubuntu9.2 500
+        500 http://archive.ubuntu.com/ubuntu jammy-updates/main amd64 Packages
+        500 http://security.ubuntu.com/ubuntu jammy-security/main amd64 Packages
+ *** 1:1.2.11.dfsg-2ubuntu9 100
+        100 /var/lib/dpkg/status

@@ -1,0 +1,47 @@
+{
+  "format": "PatchKeep inventory (projection format). patkp collect reads this file as the config's \"input\"; it sends only the components rows below that name a public package of a covered ecosystem (see ecosystems), and only their ecosystem, name and version, plus, on the Go standard library row, the minimum Go version patkp collect derives from go_mod when go.mod enforces it. go_mod itself is never sent. Every other key is read by you, never sent.",
+  "rules": [
+    "One row per distinct ecosystem, name and version. Two versions of one package are two rows.",
+    "version is the exact version the lockfile or module file resolves, for example 4.21.2 or v0.33.0. Never a range (^1.2.0, ~1.2, >=1, 1.x, *, latest) and never a tag or branch. If you cannot find the exact version, use \"\" and list the package under unresolved.",
+    "Go versions keep their v prefix (v1.2.3, v0.0.0-20240101000000-abcdef123456, v2.0.0+incompatible). npm, crate, Python, NuGet and Maven versions have none; Composer versions are as composer.lock writes them (v5.4.3 or 5.4.3); a gem version drops its platform suffix (1.16.0, not 1.16.0-x86_64-linux).",
+    "name is the registry name: npm with its scope (@scope/pkg), Go the module path (github.com/org/repo/v2), not a package path inside a module, a Rust crate its crates.io name, a Python package its PyPI name, a gem its rubygems.org name, a NuGet package its ID, a Composer package vendor/name, a Maven artifact groupId:artifactId.",
+    "Leave out, and count in omitted_count: this project's own packages and modules, workspace and linked packages, packages installed from a local path, git URL or private registry, and dependencies used only for development or tests when the lockfile marks them (npm \"dev\": true, composer.lock packages-dev).",
+    "For Go modules also add the row {\"ecosystem\": \"golang\", \"name\": \"stdlib\", \"version\": \"\"} (go.mod does not say which Go builds it), and one go_mod entry per go.mod the modules come from (the root go.mod, or each use of the repository's go.work): its path, its go line exactly as written (\"\" if none) and whether it has a toolchain line. Do not judge them; patkp collect does.",
+    "Rows of swift (the repository URL's host and path), cocoapods, cran, hackage and luarocks are sent like the monitored ones, by their registry name at their exact version, and wait until PatchKeep has advisory data for them; a package from a private organization, host or registry is left out and counted. A brew row is held until the owner chooses (a projection cannot state its tap). Rows of other ecosystems are allowed and are counted by type, never sent: use deb, apk, rpm (a hand-written distribution row cannot state where it came from) or oci (container base images, name without registry host).",
+    "Read lockfiles and manifests only. Do not install, build or run anything, and do not look anything up online."
+  ],
+  "ecosystems": {
+    "npm": "monitored: package-lock.json, npm-shrinkwrap.json, pnpm-lock.yaml, yarn.lock",
+    "golang": "monitored: go.mod require lines at the version go.sum confirms; a replaced module is listed as its replacement",
+    "cargo": "monitored: Cargo.lock [[package]] entries whose source is the crates.io registry, at their exact version; a path or git dependency is left out and counted",
+    "pypi": "monitored: poetry.lock, uv.lock, pdm.lock and Pipfile.lock entries from PyPI, and requirements files pinned with ==; a path, URL, VCS or private-index package is left out and counted",
+    "gem": "monitored: Gemfile.lock specs under a GEM remote of https://rubygems.org/; a PATH or GIT gem is left out and counted",
+    "nuget": "monitored: packages.lock.json entries of type Direct, Transitive or CentralTransitive at their resolved version, and packages.config entries; an entry of type Project is this project's own and is left out and counted",
+    "composer": "monitored: composer.lock packages at their version; packages-dev entries, path repositories and branch versions (dev-main) are left out and counted",
+    "maven": "monitored: gradle.lockfile and versions.lock entries, and dependency lists the repository already holds, as groupId:artifactId at their exact version; a SNAPSHOT version is left out and counted",
+    "hex": "monitored: mix.lock entries from hex.pm; a package of a Hex organization is left out and counted",
+    "pub": "monitored: pubspec.lock entries hosted on pub.dev",
+    "githubactions": "monitored: .github/workflows/*.yml uses references as lowercase owner/repo at their exact version tag or commit SHA; local (./) and private actions are left out and counted",
+    "swift": "sent, waiting for advisory data: Package.resolved pins, named by the repository URL's host and path (github.com/apple/swift-nio)",
+    "cocoapods": "sent, waiting for advisory data: Podfile.lock pods from the CocoaPods trunk",
+    "cran": "sent, waiting for advisory data: renv.lock packages from CRAN",
+    "hackage": "sent, waiting for advisory data: cabal.project.freeze or stack.yaml.lock packages from Hackage",
+    "luarocks": "sent, waiting for advisory data: rocks from luarocks.org",
+    "other": "counted only: see rules"
+  },
+  "generated_by": "describe the tool or agent and the files you read, for example: coding agent, read package-lock.json and go.mod",
+  "unresolved": [
+    {"name": "left-pad", "why": "package.json names it but no lockfile entry gives its version"}
+  ],
+  "go_mod": [
+    {"file": "go.mod", "go": "1.22.3", "toolchain": false}
+  ],
+  "omitted_count": 2,
+  "components": [
+    {"ecosystem": "npm", "name": "express", "version": "4.21.2"},
+    {"ecosystem": "golang", "name": "golang.org/x/net", "version": "v0.33.0"},
+    {"ecosystem": "golang", "name": "stdlib", "version": ""},
+    {"ecosystem": "oci", "name": "library/alpine", "version": "3.20.3"},
+    {"ecosystem": "npm", "name": "left-pad", "version": ""}
+  ]
+}

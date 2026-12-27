@@ -1,0 +1,13 @@
+{
+ "synthetic-go-server/projection.json": "e15d66f74715150f62695ee477260531115269a24c2e29ba3d69f657ae4622c6",
+ "synthetic-go-server/sbom.cdx.json": "18d8d639d2f4829354e9dc063c594ca33a12c01e5c8fd98ccd5361f596105b82",
+ "synthetic-go-server/sbom.spdx.json": "18d8d639d2f4829354e9dc063c594ca33a12c01e5c8fd98ccd5361f596105b82",
+ "synthetic-multi-eco/projection.json": "737c2ba734beb64968943bae27cc1a5bcef2b88e104d9abfbfc79688484eec08",
+ "synthetic-multichunk/projection.json": "a60e0230695b5971699fa1401062c84552ccc64ff76e1af7c9a35cd1fb574a92",
+ "synthetic-npm-web/projection.json": "0eb8edd895525a199f6cd90b0eb7c6f837a5294239514f72a3f5ea4bd603ee52",
+ "synthetic-npm-web/sbom.cdx.json": "b8b7c6427f02a7523a860495a78ea6342581c9d3daed4f94d5cb2c8059164e74",
+ "synthetic-npm-web/sbom.spdx.json": "b8b7c6427f02a7523a860495a78ea6342581c9d3daed4f94d5cb2c8059164e74",
+ "synthetic-polyglot/projection.json": "dcd1972bffe60c2c0dbdbfe633448870f21aeee2a76babfd36db47805f70e34b",
+ "synthetic-polyglot/sbom.cdx.json": "81a7c89fdf6680c8165034827db1f13cae6c32174b842b90e579db581ed298e5",
+ "synthetic-polyglot/sbom.spdx.json": "81a7c89fdf6680c8165034827db1f13cae6c32174b842b90e579db581ed298e5"
+}

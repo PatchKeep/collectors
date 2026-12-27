@@ -1,0 +1,1970 @@
+openapi: 3.1.0
+info:
+  title: PatchKeep Collector API
+  version: 1.0.0
+  summary: Collector-to-PatchKeep wire protocol for pairing, inventory reporting, API-key ingest, claim-check summaries, and opt-in diagnostics.
+  description: |
+    Machine-readable specification of the HTTP endpoints used by PatchKeep collectors
+    to pair sources, upload minimized dependency inventories, sync CI/Kubernetes fleets,
+    poll read-only finding count summaries, and submit optional user-consented diagnostics.
+
+    See `docs/collector-api.md` for full client implementation rules, ecosystem normalization
+    tables, chunking/spooling requirements, and privacy projection boundaries.
+  contact:
+    email: support@patkp.com
+  license:
+    name: Apache-2.0
+    url: https://www.apache.org/licenses/LICENSE-2.0
+servers:
+  - url: https://inbound.patkp.com
+    description: Inventory ingestion and fleet pruning (default for /v1/reports, /v1/ingest, /v1/ingest/prune)
+  - url: https://app.patkp.com
+    description: Browser pairing and add-only CLI source provisioning (/v1/pair, /v1/pair/poll, /v1/cli/sources)
+  - url: https://alert.patkp.com
+    description: Async claim-check and read-only count summaries (/v1/alerts/sources/{source_id}/claims/{run_id}, /v1/alerts/summary)
+  - url: https://diag.patkp.com
+    description: Optional user-opt-in diagnostic intake (/v1/diag/challenge, /v1/diag)
+tags:
+  - name: Pairing
+    description: Browser pairing and add-only source provisioning on https://app.patkp.com
+  - name: Reports
+    description: Source-scoped inventory snapshots on https://inbound.patkp.com
+  - name: Ingest
+    description: API-key managed inventory ingest and fleet pruning on https://inbound.patkp.com
+  - name: Summary
+    description: Async claim-check and read-only count summaries on https://alert.patkp.com
+  - name: Diagnostics
+    description: Optional, explicit user-opt-in diagnostic intake on https://diag.patkp.com
+
+paths:
+  /v1/pair:
+    servers:
+      - url: https://app.patkp.com
+        description: PatchKeep Console pairing origin
+    post:
+      tags: [Pairing]
+      operationId: startPairing
+      summary: Initiate a browser pairing session
+      description: |
+        Creates a short-lived (10-minute) pairing session and returns a human-readable
+        `user_code` plus a one-time `poll_secret`. Clients must canonicalize `user_code`
+        and open `<console_origin>/pair/<USER_CODE>` in the user's browser rather than
+        trusting arbitrary redirect paths.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PairStartRequest'
+            examples:
+              default:
+                summary: Standard pairing request
+                value: {}
+              targetedSource:
+                summary: Pre-select an existing source in the browser UI
+                value:
+                  target_source_id: 4b0e6a43-6f6e-4c4e-9b53-0d86b1f2a001
+      responses:
+        '201':
+          description: Pairing session created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PairStartResponse'
+        '400':
+          description: Malformed JSON, unknown field, body > 64 KiB, or invalid `target_source_id` UUID
+        '415':
+          description: Unsupported Media Type (`Content-Type` must be `application/json`)
+        '429':
+          description: Too many active pairing sessions or rate limit exceeded
+          headers:
+            Retry-After:
+              $ref: '#/components/headers/RetryAfter'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatusResponse'
+        '503':
+          description: Server is not configured for pairing or transient backend error
+
+  /v1/pair/poll:
+    servers:
+      - url: https://app.patkp.com
+        description: PatchKeep Console pairing origin
+    post:
+      tags: [Pairing]
+      operationId: pollPairing
+      summary: Poll pairing status and claim one-time credentials
+      description: |
+        Polls the state of a pairing session using the `pair_id` and `poll_secret`
+        returned by `POST /v1/pair`. Upon approval (`200 OK`), credentials are returned
+        once and wiped from server memory; subsequent polls return `404` with `reason: "used"`.
+
+        Set a custom `User-Agent` header (not starting with `Go-http-client/`) to receive
+        the optional `summary_token`, `summary_token_status`, and `alert_url` fields.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PairPollRequest'
+      responses:
+        '200':
+          description: Pairing approved; credentials delivered once
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/PairPollApprovedSource'
+                  - $ref: '#/components/schemas/PairPollApprovedProject'
+                discriminator:
+                  propertyName: mode
+                  mapping:
+                    source: '#/components/schemas/PairPollApprovedSource'
+                    project: '#/components/schemas/PairPollApprovedProject'
+        '202':
+          description: Pairing still waiting for user approval in the browser
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PairPollPending'
+        '400':
+          description: Malformed JSON or unknown field
+        '403':
+          description: User explicitly denied pairing in the browser
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PairDeniedResponse'
+        '404':
+          description: Pairing expired, already used, reset by server restart, or not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PairNotFoundResponse'
+        '415':
+          description: Unsupported Media Type (`Content-Type` must be `application/json`)
+        '429':
+          description: Rate limited
+          headers:
+            Retry-After:
+              $ref: '#/components/headers/RetryAfter'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatusResponse'
+        '503':
+          description: Transient backend error
+
+  /v1/cli/sources:
+    servers:
+      - url: https://app.patkp.com
+        description: PatchKeep Console provisioning origin
+    post:
+      tags: [Pairing]
+      operationId: createCliSource
+      summary: Create a net-new source using an add-only CLI project grant
+      description: |
+        Creates one net-new source inside the project authorized by a `mode: "project"`
+        `cli_token`, mints its initial Report token, and returns the source setup bundle once.
+        The `cli_token` is passed strictly in the JSON request body (never in `Authorization`).
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CliCreateSourceRequest'
+      responses:
+        '201':
+          description: Source created and initial Report token minted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CliCreateSourceResponse'
+        '400':
+          description: Invalid JSON, invalid `name`, or invalid `covers` value
+        '401':
+          description: "`cli_token` invalid, expired, or approving browser session signed out"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatusResponse'
+              example:
+                status: sign_in
+        '404':
+          description: Target project no longer exists
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatusResponse'
+              example:
+                status: not_found
+        '409':
+          description: Concurrent project metadata update conflict; safe to retry
+        '415':
+          description: Unsupported Media Type (`Content-Type` must be `application/json`)
+        '429':
+          description: Grant source creation cap, project source cap, or rate limit reached
+          headers:
+            Retry-After:
+              $ref: '#/components/headers/RetryAfter'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatusResponse'
+        '503':
+          description: Source creation disabled or transient backend error
+
+  /v1/reports:
+    servers:
+      - url: https://inbound.patkp.com
+        description: PatchKeep Inbound origin
+    post:
+      tags: [Reports]
+      operationId: submitReport
+      summary: Submit a source-scoped inventory snapshot (single or chunked)
+      description: |
+        Uploads a minimized component inventory for the single source bound to the bearer
+        Report token. Requests must be at most 1 MiB and contain at most 4,096 component
+        rows. Larger inventories may be split into up to 16 staged chunks (`chunk.index`
+        0..count-1) repeating identical run headers.
+
+        Clients must spool exact chunk bytes before sending and replay identical bytes
+        until `204 No Content`. Never follow HTTP redirects.
+      security:
+        - reportBearer: []
+      parameters:
+        - $ref: '#/components/parameters/ScheduleHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReportRequest'
+      responses:
+        '202':
+          description: Staged chunk stored (empty body; send remaining chunks)
+        '204':
+          description: Run committed (or identical replay already committed; empty body)
+        '400':
+          description: Malformed JSON, unknown field, trailing data, body > 1 MiB, or invalid schema/component row
+        '401':
+          description: Missing, malformed, revoked, or rotated Report token
+        '408':
+          description: Body read timeout exceeded (20 s); keep spooled run and retry
+        '409':
+          description: Conflicting `run_id` payload or sequence conflict
+        '415':
+          description: Unsupported Media Type (`Content-Type` must be `application/json`)
+        '429':
+          description: Rate limit or in-flight concurrency limit exceeded
+          headers:
+            Retry-After:
+              $ref: '#/components/headers/RetryAfter'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatusResponse'
+        '503':
+          description: Transient backend error; keep spooled run and retry
+
+  /v1/ingest:
+    servers:
+      - url: https://inbound.patkp.com
+        description: PatchKeep Inbound origin
+    post:
+      tags: [Ingest]
+      operationId: ingestInventory
+      summary: Ingest a CI or fleet workload inventory using a pk_ing_ API key
+      description: |
+        Auto-provisions or updates a managed source addressed by `external_key` under the
+        API key's project and commits a single or chunked inventory run (up to 16 chunks ×
+        4,096 rows, max 1 MiB per request).
+      security:
+        - ingestBearer: []
+      parameters:
+        - $ref: '#/components/parameters/ScheduleHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IngestRequest'
+      responses:
+        '202':
+          description: Staged chunk stored (empty body; send remaining chunks)
+          headers:
+            X-PK-Ingest-Status:
+              description: Server ingest disposition (`stored`)
+              schema:
+                type: string
+                const: stored
+        '204':
+          description: Ingest committed or idempotently handled (empty body)
+          headers:
+            X-PK-Ingest-Status:
+              description: Server ingest disposition
+              schema:
+                type: string
+                enum: [accepted, deduplicated, superseded, presence_only, unresolved_recorded]
+        '400':
+          description: Invalid JSON, unknown field, oversize body, or schema violation
+        '401':
+          description: Invalid, expired, or revoked `pk_ing_` API key
+        '403':
+          description: API key scope refused the upload (for example a source-scoped key targeting another source or an auto-retired source)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatusResponse'
+              example:
+                status: forbidden
+        '408':
+          description: Upload read timed out; retryable
+        '409':
+          description: 'Conflict with source lifecycle, coverage scope, active targeted deploy, or sequence (`Retry-After: 5` included on `targeted_in_progress`)'
+          headers:
+            Retry-After:
+              $ref: '#/components/headers/RetryAfter'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IngestConflictResponse'
+        '415':
+          description: Unsupported Media Type (`Content-Type` must be `application/json`)
+        '429':
+          description: 'Hard project/upload cap (`status: "limit"`) or transient rate limit (`status: "rate_limited"`)'
+          headers:
+            Retry-After:
+              $ref: '#/components/headers/RetryAfter'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatusResponse'
+        '503':
+          description: Transient backend error; retryable
+
+  /v1/ingest/prune:
+    servers:
+      - url: https://inbound.patkp.com
+        description: PatchKeep Inbound origin
+    post:
+      tags: [Ingest]
+      operationId: pruneIngestFleet
+      summary: Prune missing workloads from an API-key managed sync group
+      description: |
+        Reports the complete set of active `external_key` values for a `sync_group`
+        (and optional `scope_key`). Maximum request body size is 256 KiB. Requires a
+        project-scoped `pk_ing_` API key. Never invoke after partial discovery or
+        failed target uploads.
+      security:
+        - ingestBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IngestPruneRequest'
+      responses:
+        '204':
+          description: Active key set recorded (or stale `sync_seq` ignored as a no-op)
+        '400':
+          description: 'Invalid JSON, unknown field, body > 256 KiB, empty `active_external_keys` without `allow_empty_prune: true`, or any unregistered key'
+        '401':
+          description: Invalid, expired, or revoked `pk_ing_` API key
+        '403':
+          description: Source-scoped API keys cannot prune; project-scoped key required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatusResponse'
+              example:
+                status: forbidden
+        '408':
+          description: Upload read timed out; retryable
+        '415':
+          description: Unsupported Media Type (`Content-Type` must be `application/json`)
+        '429':
+          description: Rate limited or cap reached
+          headers:
+            Retry-After:
+              $ref: '#/components/headers/RetryAfter'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatusResponse'
+        '503':
+          description: Transient backend error; retryable
+
+  /v1/ingest/check:
+    servers:
+      - url: https://inbound.patkp.com
+        description: PatchKeep Inbound origin
+    post:
+      tags: [Ingest]
+      operationId: checkIngestKey
+      summary: Verify a pk_ing_ API key without creating sources or observations
+      description: |
+        Self-check endpoint for a `pk_ing_` Ingest API key. Returns only key status,
+        scope kind (`project` or `source`), and optional expiry. Never exposes project
+        identifiers, labels, or inventory data, and never mutates state.
+      security:
+        - ingestBearer: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              maxProperties: 0
+      responses:
+        '200':
+          description: Key is valid and active
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IngestCheckResponse'
+        '400':
+          description: Malformed JSON, non-empty object, trailing data, or body > 4 KiB
+        '401':
+          description: Invalid, expired, or revoked `pk_ing_` API key
+        '408':
+          description: Body read timed out; retryable
+        '415':
+          description: Unsupported Media Type (when `Content-Type` is set, it must be `application/json`)
+        '429':
+          description: Rate limited
+          headers:
+            Retry-After:
+              $ref: '#/components/headers/RetryAfter'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatusResponse'
+        '503':
+          description: Transient backend error; retryable
+
+  /v1/alerts/sources/{source_id}/claims/{run_id}:
+    servers:
+      - url: https://alert.patkp.com
+        description: PatchKeep Alert summary origin
+    get:
+      tags: [Summary]
+      operationId: getClaimStatus
+      summary: Poll async evaluation status and finding counts for a submitted run
+      description: |
+        Returns the evaluation status, count-only summary, freshness indicators, and
+        Console deep link for a specific `(source_id, run_id)`. Query parameters are
+        forbidden and rejected with `400`.
+      security:
+        - summaryBearer: []
+      parameters:
+        - name: source_id
+          in: path
+          required: true
+          description: Source UUID
+          schema:
+            $ref: '#/components/schemas/UUID'
+        - name: run_id
+          in: path
+          required: true
+          description: Run UUID submitted to `POST /v1/reports`
+          schema:
+            $ref: '#/components/schemas/UUID'
+      responses:
+        '200':
+          description: Claim status and count-only summary
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ClaimStatusResponse'
+        '400':
+          description: Query string present or malformed UUID path parameter
+        '401':
+          description: Missing, invalid, revoked, or wrong-class token
+        '404':
+          description: Claim not found for this Summary token's scope
+        '429':
+          description: Rate limited
+          headers:
+            Retry-After:
+              $ref: '#/components/headers/RetryAfter'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatusResponse'
+        '503':
+          description: Transient backend error
+
+  /v1/alerts/summary:
+    servers:
+      - url: https://alert.patkp.com
+        description: PatchKeep Alert summary origin
+    get:
+      tags: [Summary]
+      operationId: getAlertSummary
+      summary: Read latest count-only summaries across all sources in scope
+      description: |
+        Returns latest evaluation states and finding counts for up to 64 sources visible
+        to the bearer Summary token. Query parameters are forbidden and rejected with `400`.
+      security:
+        - summaryBearer: []
+      responses:
+        '200':
+          description: Source summary list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SummaryResponse'
+        '400':
+          description: Query string present
+        '401':
+          description: Missing, invalid, revoked, or wrong-class token
+        '429':
+          description: Rate limited
+          headers:
+            Retry-After:
+              $ref: '#/components/headers/RetryAfter'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatusResponse'
+        '503':
+          description: Transient backend error
+
+  /v1/diag/challenge:
+    servers:
+      - url: https://diag.patkp.com
+        description: PatchKeep optional diagnostic intake origin
+    get:
+      tags: [Diagnostics]
+      operationId: getDiagChallenge
+      summary: Fetch a signed Proof-of-Work challenge for opt-in diagnostic upload
+      security: []
+      responses:
+        '200':
+          description: Challenge issued
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DiagChallengeResponse'
+        '405':
+          description: Method not allowed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DiagErrorResponse'
+        '429':
+          description: Rate limited
+          headers:
+            Retry-After:
+              $ref: '#/components/headers/RetryAfter'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatusResponse'
+        '500':
+          description: Internal error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DiagErrorResponse'
+
+  /v1/diag:
+    servers:
+      - url: https://diag.patkp.com
+        description: PatchKeep optional diagnostic intake origin
+    post:
+      tags: [Diagnostics]
+      operationId: submitDiagBundle
+      summary: Submit a PoW-bound, user-consented diagnostic bundle
+      description: |
+        Accepts an explicit opt-in diagnostic bundle (`schema_v: 1`) bound to a challenge
+        from `GET /v1/diag/challenge` via SHA-256 Proof-of-Work. Total HTTP body must be
+        <= 73,728 bytes (72 KiB) and the embedded `bundle` <= 65,536 bytes (64 KiB).
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DiagSubmitRequest'
+      responses:
+        '201':
+          description: Diagnostic bundle accepted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DiagSubmitResponse'
+        '200':
+          description: Idempotent duplicate (same `report_id` and identical `bundle` SHA-256)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DiagSubmitResponse'
+        '400':
+          description: Malformed envelope or bundle failed schema/enum validation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DiagErrorResponse'
+        '403':
+          description: Expired challenge (`challenge_expired`) or invalid PoW (`invalid_proof`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DiagErrorResponse'
+        '405':
+          description: Method not allowed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DiagErrorResponse'
+        '409':
+          description: Conflicting bundle bytes for an already-submitted `report_id`
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DiagErrorResponse'
+        '413':
+          description: Envelope exceeds 72 KiB or bundle exceeds 64 KiB
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DiagErrorResponse'
+        '415':
+          description: Unsupported Media Type (`Content-Type` must be `application/json`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DiagErrorResponse'
+        '429':
+          description: Rate limited
+          headers:
+            Retry-After:
+              $ref: '#/components/headers/RetryAfter'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatusResponse'
+        '500':
+          description: Internal sealing or storage error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DiagErrorResponse'
+        '503':
+          description: Intake capacity full
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DiagErrorResponse'
+
+components:
+  securitySchemes:
+    reportBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: 43-char unpadded base64url (32 random bytes)
+      description: Source-scoped, write-only Report token for `POST /v1/reports`.
+    ingestBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: pk_ing_<43-char unpadded base64url>
+      description: Project- or source-scoped Ingest API key (`PATKP_API_KEY`) for `POST /v1/ingest` and `POST /v1/ingest/prune`.
+    summaryBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: 43-char unpadded base64url (32 random bytes)
+      description: Read-only count Summary token for `GET /v1/alerts/sources/{source_id}/claims/{run_id}` and `GET /v1/alerts/summary`.
+
+  headers:
+    RetryAfter:
+      description: Seconds to wait before retrying
+      schema:
+        type: integer
+        minimum: 1
+
+  parameters:
+    ScheduleHeader:
+      name: X-PK-Schedule
+      in: header
+      required: false
+      description: Optional closed-enum scheduler origin tag (map Linux systemd timers to `cron`).
+      schema:
+        type: string
+        enum: [manual, launchd, cron, schtasks, ci, desktop]
+
+  schemas:
+    UUID:
+      type: string
+      pattern: '^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$'
+      examples:
+        - 4b0e6a43-6f6e-4c4e-9b53-0d86b1f2a001
+
+    LowercaseUUID:
+      type: string
+      pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+      examples:
+        - a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d
+
+    StatusResponse:
+      type: object
+      properties:
+        status:
+          type: string
+          examples: [rate_limited, limit]
+
+    PairStartRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        target_source_id:
+          $ref: '#/components/schemas/UUID'
+          description: Optional UI hint to pre-select an existing source in the browser.
+
+    PairStartResponse:
+      type: object
+      required: [pair_id, user_code, poll_secret, verify_path, expires_in, interval]
+      properties:
+        pair_id:
+          type: string
+        user_code:
+          type: string
+          pattern: '^[A-Z2-9]{4}-[A-Z2-9]{4}$'
+          examples: [ABCD-2345]
+        poll_secret:
+          type: string
+          minLength: 32
+          maxLength: 128
+        verify_path:
+          type: string
+          examples: [/pair/ABCD-2345]
+        expires_in:
+          type: integer
+          examples: [600]
+        interval:
+          type: integer
+          minimum: 1
+          examples: [2]
+
+    PairPollRequest:
+      type: object
+      additionalProperties: false
+      required: [pair_id, poll_secret]
+      properties:
+        pair_id:
+          type: string
+          minLength: 1
+        poll_secret:
+          type: string
+          minLength: 32
+          maxLength: 128
+
+    PairPollPending:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          const: pending
+
+    PairDeniedResponse:
+      type: object
+      required: [status, reason]
+      properties:
+        status:
+          type: string
+          const: denied
+        reason:
+          type: string
+          const: denied
+
+    PairNotFoundResponse:
+      type: object
+      required: [reason]
+      properties:
+        reason:
+          type: string
+          enum: [expired, restarted, used, not_found]
+
+    PairPollApprovedSource:
+      type: object
+      required:
+        - status
+        - mode
+        - patchkeep_setup
+        - folder
+        - project_id
+        - project_name
+        - source_name
+        - source
+        - url
+        - token
+        - ca_pem
+      properties:
+        status:
+          type: string
+          const: approved
+        mode:
+          type: string
+          const: source
+        patchkeep_setup:
+          type: integer
+          const: 1
+        folder:
+          type: string
+          pattern: '^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$'
+        project_id:
+          $ref: '#/components/schemas/UUID'
+        project_name:
+          type: string
+        source_name:
+          type: string
+        source:
+          $ref: '#/components/schemas/UUID'
+        url:
+          type: string
+          format: uri
+          examples: ['https://inbound.patkp.com']
+        token:
+          type: string
+          pattern: '^[A-Za-z0-9_-]{43}$'
+        ca_pem:
+          type: string
+          description: PEM-encoded CA certificate(s) for Inbound.
+        summary_token:
+          type: string
+          pattern: '^[A-Za-z0-9_-]{43}$'
+          description: Optional count-only Summary token for `alert_url`.
+        summary_token_status:
+          type: string
+          enum: [ok, limit]
+        alert_url:
+          type: string
+          format: uri
+          examples: ['https://alert.patkp.com']
+
+    PairPollApprovedProject:
+      type: object
+      required: [status, mode, project_id, project_name, cli_token, expires_at, max_sources]
+      properties:
+        status:
+          type: string
+          const: approved
+        mode:
+          type: string
+          const: project
+        project_id:
+          $ref: '#/components/schemas/UUID'
+        project_name:
+          type: string
+        cli_token:
+          type: string
+          minLength: 32
+          maxLength: 128
+        expires_at:
+          type: string
+          format: date-time
+        max_sources:
+          type: integer
+          minimum: 1
+          examples: [64]
+        summary_token:
+          type: string
+          pattern: '^[A-Za-z0-9_-]{43}$'
+        summary_token_status:
+          type: string
+          enum: [ok, limit]
+        alert_url:
+          type: string
+          format: uri
+          examples: ['https://alert.patkp.com']
+
+    CliCreateSourceRequest:
+      type: object
+      additionalProperties: false
+      required: [cli_token, name]
+      properties:
+        cli_token:
+          type: string
+          minLength: 32
+          maxLength: 128
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+          description: Source display name (non-empty after trimming whitespace; ASCII control characters rejected).
+        covers:
+          type: string
+          enum: [requirement, installed, binary, image, host, other]
+
+    CliCreateSourceResponse:
+      type: object
+      required:
+        - patchkeep_setup
+        - folder
+        - project_id
+        - project_name
+        - source_name
+        - source
+        - url
+        - token
+        - ca_pem
+        - remaining
+      properties:
+        patchkeep_setup:
+          type: integer
+          const: 1
+        folder:
+          type: string
+          pattern: '^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$'
+        project_id:
+          $ref: '#/components/schemas/UUID'
+        project_name:
+          type: string
+        source_name:
+          type: string
+        source:
+          $ref: '#/components/schemas/UUID'
+        url:
+          type: string
+          format: uri
+        token:
+          type: string
+          pattern: '^[A-Za-z0-9_-]{43}$'
+        ca_pem:
+          type: string
+        remaining:
+          type: integer
+          minimum: 0
+
+    ChunkRef:
+      type: object
+      additionalProperties: false
+      required: [index, count]
+      properties:
+        index:
+          type: integer
+          minimum: 0
+          maximum: 15
+        count:
+          type: integer
+          minimum: 1
+          maximum: 16
+
+    ComponentRow:
+      description: |
+        One normalized public component row. Enforces ecosystem-specific name and
+        version grammar, and restricts `declared` exclusively to `golang/stdlib`
+        with `version == ""`.
+      oneOf:
+        - title: GoStdlibUnknownVersionRow
+          type: object
+          additionalProperties: false
+          required: [ecosystem, name, version]
+          properties:
+            ecosystem: {type: string, const: golang}
+            name: {type: string, const: stdlib}
+            version: {type: string, const: ''}
+            declared:
+              type: string
+              pattern: '^1\.(2[1-9]|[3-9][0-9]|[1-9][0-9]{2,3})(\.(0|[1-9][0-9]{0,3})|rc[1-9][0-9]{0,3})?$'
+              description: Enforced `go.mod` minimum Go floor (Go 1.21+). Never send `null`.
+              examples: ['1.23.4']
+        - title: GoStdlibExactToolchainRow
+          type: object
+          additionalProperties: false
+          required: [ecosystem, name, version]
+          properties:
+            ecosystem: {type: string, const: golang}
+            name: {type: string, const: stdlib}
+            version:
+              type: string
+              maxLength: 128
+              pattern: '^go[0-9]+\.[0-9]+(\.[0-9]+)?((rc|beta)[0-9]+)?$'
+              examples: [go1.24.2]
+        - title: GoModuleRow
+          type: object
+          additionalProperties: false
+          required: [ecosystem, name, version]
+          properties:
+            ecosystem: {type: string, const: golang}
+            name:
+              type: string
+              pattern: '^[@A-Za-z0-9][A-Za-z0-9@._/+~-]{0,254}$'
+              not: {const: stdlib}
+              examples: [golang.org/x/net]
+            version:
+              type: string
+              pattern: '^[A-Za-z0-9._+~-]{0,128}$'
+              examples: [v0.33.0]
+        - title: GeneralNameEcosystemRow
+          type: object
+          additionalProperties: false
+          required: [ecosystem, name, version]
+          properties:
+            ecosystem:
+              type: string
+              enum: [npm, swift, cocoapods, cran, hackage, luarocks]
+            name:
+              type: string
+              pattern: '^[@A-Za-z0-9][A-Za-z0-9@._/+~-]{0,254}$'
+              examples: [express, '@scope/pkg']
+            version:
+              type: string
+              pattern: '^[A-Za-z0-9._+~-]{0,128}$'
+              examples: ['4.21.2']
+        - title: CargoRow
+          type: object
+          additionalProperties: false
+          required: [ecosystem, name, version]
+          properties:
+            ecosystem: {type: string, const: cargo}
+            name: {type: string, pattern: '^[a-z0-9][a-z0-9_-]{0,63}$'}
+            version: {type: string, pattern: '^[A-Za-z0-9._+~-]{0,128}$'}
+        - title: PyPIRow
+          type: object
+          additionalProperties: false
+          required: [ecosystem, name, version]
+          properties:
+            ecosystem: {type: string, const: pypi}
+            name: {type: string, pattern: '^[a-z0-9]+(-[a-z0-9]+)*$', maxLength: 255}
+            version: {type: string, pattern: '^[A-Za-z0-9._+~!-]{0,128}$'}
+        - title: RubyGemsRow
+          type: object
+          additionalProperties: false
+          required: [ecosystem, name, version]
+          properties:
+            ecosystem: {type: string, const: gem}
+            name: {type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$'}
+            version: {type: string, pattern: '^[A-Za-z0-9._+~-]{0,128}$'}
+        - title: NuGetRow
+          type: object
+          additionalProperties: false
+          required: [ecosystem, name, version]
+          properties:
+            ecosystem: {type: string, const: nuget}
+            name: {type: string, pattern: '^[a-z0-9][a-z0-9_]*([.-][a-z0-9_]+)*$', maxLength: 100}
+            version: {type: string, pattern: '^[A-Za-z0-9._+~-]{0,128}$'}
+        - title: ComposerRow
+          type: object
+          additionalProperties: false
+          required: [ecosystem, name, version]
+          properties:
+            ecosystem: {type: string, const: composer}
+            name: {type: string, pattern: '^[a-z0-9]([_.-]?[a-z0-9]+)*/[a-z0-9](([_.]|-{1,2})?[a-z0-9]+)*$', maxLength: 255}
+            version: {type: string, pattern: '^[A-Za-z0-9._+~-]{0,128}$'}
+        - title: MavenRow
+          type: object
+          additionalProperties: false
+          required: [ecosystem, name, version]
+          properties:
+            ecosystem: {type: string, const: maven}
+            name: {type: string, pattern: '^[A-Za-z0-9_][A-Za-z0-9_.-]*:[A-Za-z0-9_][A-Za-z0-9_.-]*$', maxLength: 255}
+            version: {type: string, pattern: '^[A-Za-z0-9._+~-]{0,128}$'}
+        - title: HexRow
+          type: object
+          additionalProperties: false
+          required: [ecosystem, name, version]
+          properties:
+            ecosystem: {type: string, const: hex}
+            name: {type: string, pattern: '^[a-z][a-z0-9_]{0,99}$'}
+            version: {type: string, pattern: '^[A-Za-z0-9._+~-]{0,128}$'}
+        - title: PubRow
+          type: object
+          additionalProperties: false
+          required: [ecosystem, name, version]
+          properties:
+            ecosystem: {type: string, const: pub}
+            name: {type: string, pattern: '^[a-z0-9][a-z0-9_]{0,99}$'}
+            version: {type: string, pattern: '^[A-Za-z0-9._+~-]{0,128}$'}
+        - title: GitHubActionsRow
+          type: object
+          additionalProperties: false
+          required: [ecosystem, name, version]
+          properties:
+            ecosystem: {type: string, const: githubactions}
+            name: {type: string, pattern: '^[a-z0-9][a-z0-9_.-]*/[a-z0-9_.-]+$', maxLength: 255}
+            version: {type: string, pattern: '^[A-Za-z0-9._+~-]{0,128}$'}
+        - title: HomebrewRow
+          type: object
+          additionalProperties: false
+          required: [ecosystem, name, version]
+          properties:
+            ecosystem: {type: string, enum: [brew, brew-cask]}
+            name: {type: string, pattern: '^[a-z0-9][a-z0-9@+._-]{0,99}$'}
+            version: {type: string, pattern: '^[A-Za-z0-9._+~-]{0,128}$'}
+        - title: StandaloneOSRow
+          type: object
+          additionalProperties: false
+          required: [ecosystem, name, version]
+          properties:
+            ecosystem: {type: string, enum: [os-macos, os-windows, os-linux-kernel]}
+            name: {type: string, pattern: '^[a-z0-9][a-z0-9._-]{0,63}$'}
+            version: {type: string, pattern: '^[A-Za-z0-9._+~-]{0,128}$'}
+        - title: DebDistroRow
+          type: object
+          additionalProperties: false
+          required: [ecosystem, name, version]
+          properties:
+            ecosystem: {type: string, pattern: '^(deb-ubuntu-[0-9]{2}\.[0-9]{2}|deb-debian-[0-9]{1,2})$'}
+            name: {type: string, pattern: '^[a-z0-9][a-z0-9+.-]{1,99}$'}
+            version: {type: string, pattern: '^[A-Za-z0-9.+~:-]{0,128}$'}
+        - title: AlpineDistroRow
+          type: object
+          additionalProperties: false
+          required: [ecosystem, name, version]
+          properties:
+            ecosystem: {type: string, pattern: '^apk-alpine-[0-9]{1,2}\.[0-9]{1,2}$'}
+            name: {type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9+._-]{0,99}$'}
+            version: {type: string, pattern: '^[0-9a-z._~-]{0,128}$'}
+        - title: RPMDistroRow
+          type: object
+          additionalProperties: false
+          required: [ecosystem, name, version]
+          properties:
+            ecosystem:
+              type: string
+              pattern: '^rpm-((rhel|rocky|alma|centos|ol)-[0-9]{1,2}|amzn-(2|20[0-9]{2})|fedora-[0-9]{2,3}|(opensuse|sles)-[0-9]{2}\.[0-9])$'
+            name: {type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9+._-]{0,99}$'}
+            version: {type: string, pattern: '^[A-Za-z0-9._+~:-]{0,128}$'}
+
+    OmittedByType:
+      type: object
+      maxProperties: 32
+      description: |
+        Counts of unmonitored package types excluded locally (sum must be `<= omitted_count`).
+        Keys must be from the fixed counted-only vocabulary or `"other"`.
+      propertyNames:
+        enum:
+          - alpm
+          - bitbucket
+          - bitnami
+          - conan
+          - conda
+          - cpan
+          - docker
+          - generic
+          - github
+          - githubactions
+          - huggingface
+          - julia
+          - mlflow
+          - oci
+          - opam
+          - otp
+          - qpkg
+          - swid
+          - vscode-extension
+          - other
+      additionalProperties:
+        type: integer
+        minimum: 0
+        maximum: 999999999
+
+    Placement:
+      type: object
+      additionalProperties: false
+      description: Optional workload placement metadata accepted by `POST /v1/ingest`.
+      properties:
+        env:
+          type: string
+          enum: [production, staging, development, build, other]
+        exposure:
+          type: string
+          enum: [internet, internal, isolated, unknown]
+        covers:
+          type: string
+          enum: [requirement, installed, binary, image, host, other]
+
+    ReportRequest:
+      type: object
+      additionalProperties: false
+      required: [run_id, sequence, collected_at, omitted_count, components]
+      properties:
+        run_id:
+          $ref: '#/components/schemas/UUID'
+        sequence:
+          type: integer
+          format: int64
+          minimum: 1
+        collected_at:
+          type: string
+          format: date-time
+          description: RFC 3339 UTC timestamp with at most microsecond precision.
+        omitted_count:
+          type: integer
+          format: int32
+          minimum: 0
+          maximum: 2147483647
+        omitted_by_type:
+          $ref: '#/components/schemas/OmittedByType'
+        workload_class:
+          type: string
+          enum: [repo, host, k8s]
+        chunk:
+          $ref: '#/components/schemas/ChunkRef'
+        components:
+          type: array
+          minItems: 0
+          maxItems: 4096
+          items:
+            $ref: '#/components/schemas/ComponentRow'
+
+    IngestRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - external_key
+        - coverage_scope
+        - run_id
+        - sequence
+        - collected_at
+        - omitted_count
+        - components
+      properties:
+        external_key:
+          type: string
+          minLength: 1
+          maxLength: 256
+          examples:
+            - ci/v1/prod/api
+            - k8s/v1/k8s-uid-1234/production/deployment/api/app/linux-amd64
+        sync_group:
+          type: string
+          maxLength: 128
+          examples: [k8s-uid-1234]
+        scope_key:
+          type: string
+          maxLength: 128
+          examples: [ns/production]
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+          description: Source display name (non-empty after trimming whitespace; ASCII control characters rejected).
+          examples: [prod/api]
+        workload_class:
+          type: string
+          enum: [repo, host, k8s]
+        cadence_mode:
+          type: string
+          enum: [scheduled, on_deploy]
+          examples: [on_deploy]
+        coverage_scope:
+          type: string
+          enum: [os_only, app_only, combined]
+        ingest_mode:
+          type: string
+          enum: [targeted, fleet]
+        evidence_level:
+          type: string
+          enum: [running, completed_pod, configured_digest, registry_verified, unresolved]
+          description: Kubernetes observation evidence level (only valid when `workload_class == "k8s"`). When `"unresolved"`, `components` must be empty and `chunk` omitted.
+        unresolved_reason:
+          type: string
+          enum:
+            - mutable_tag_unverified
+            - registry_auth_required
+            - registry_unreachable
+            - platform_unknown
+            - unverifiable_image_id
+            - unsupported_image
+          description: Only valid when `evidence_level == "unresolved"`.
+        is_cronjob:
+          type: boolean
+          description: Marks a Kubernetes CronJob-backed source (only valid when `workload_class == "k8s"`).
+        change_reported:
+          type: boolean
+        placement:
+          $ref: '#/components/schemas/Placement'
+        run_id:
+          $ref: '#/components/schemas/UUID'
+        sequence:
+          type: integer
+          format: int64
+          minimum: 1
+        collected_at:
+          type: string
+          format: date-time
+        omitted_count:
+          type: integer
+          format: int32
+          minimum: 0
+          maximum: 2147483647
+        omitted_by_type:
+          $ref: '#/components/schemas/OmittedByType'
+        chunk:
+          $ref: '#/components/schemas/ChunkRef'
+        components:
+          type: array
+          minItems: 0
+          maxItems: 4096
+          items:
+            $ref: '#/components/schemas/ComponentRow'
+
+    IngestConflictResponse:
+      type: object
+      description: Optional JSON body returned on `409 Conflict` (some run/sequence conflicts return an empty body).
+      properties:
+        status:
+          type: string
+          examples:
+            - ignored
+            - removed
+            - deploy_managed_retired
+            - scope_mismatch
+            - targeted_in_progress
+            - historical_retired
+            - conflict
+
+    IngestPruneRequest:
+      type: object
+      additionalProperties: false
+      required: [sync_group, sync_seq, active_external_keys]
+      properties:
+        sync_group:
+          type: string
+          minLength: 1
+          maxLength: 128
+        scope_key:
+          type: string
+          maxLength: 128
+        sync_seq:
+          type: integer
+          format: int64
+          minimum: 1
+        active_external_keys:
+          type: array
+          maxItems: 2000
+          items:
+            type: string
+            minLength: 1
+            maxLength: 256
+        allow_empty_prune:
+          type: boolean
+        include_cronjobs:
+          type: boolean
+          description: 'Opt in to pruning CronJob-backed sources (`is_cronjob: true`) absent from `active_external_keys`.'
+
+    IngestCheckResponse:
+      type: object
+      additionalProperties: false
+      required: [status, scope_kind]
+      properties:
+        status:
+          type: string
+          const: ok
+        scope_kind:
+          type: string
+          enum: [project, source]
+        expires_at:
+          type: string
+          format: date-time
+          description: Present only when the API key has an expiration timestamp.
+
+    SummaryCounts:
+      type: object
+      required: [urgent, exploited, malware, open, unverified, waiting]
+      properties:
+        urgent:
+          type: integer
+          minimum: 0
+        exploited:
+          type: integer
+          minimum: 0
+        malware:
+          type: integer
+          minimum: 0
+        open:
+          type: integer
+          minimum: 0
+        unverified:
+          type: integer
+          minimum: 0
+        waiting:
+          type: integer
+          minimum: 0
+
+    SummaryFreshness:
+      type: object
+      required: [feeds_healthy, partial_gap, waiting_groups]
+      properties:
+        feeds_healthy:
+          type: boolean
+        partial_gap:
+          type: boolean
+        waiting_groups:
+          type: integer
+          minimum: 0
+
+    ClaimStatusResponse:
+      type: object
+      required:
+        - schema
+        - claim_id
+        - source_id
+        - sequence
+        - state
+        - committed_at
+        - evaluated_at
+        - retry_after_seconds
+        - summary
+        - freshness
+        - console_url
+      properties:
+        schema:
+          type: string
+          const: patchkeep.claim.v1
+        claim_id:
+          $ref: '#/components/schemas/UUID'
+        source_id:
+          $ref: '#/components/schemas/UUID'
+        sequence:
+          type: integer
+          format: int64
+          minimum: 1
+        state:
+          type: string
+          enum: [pending, ready, partial, failed, superseded]
+        committed_at:
+          type: string
+          format: date-time
+        evaluated_at:
+          type: ['string', 'null']
+          format: date-time
+        retry_after_seconds:
+          type: integer
+          enum: [0, 5, 10, 15, 30]
+        summary:
+          oneOf:
+            - $ref: '#/components/schemas/SummaryCounts'
+            - type: 'null'
+        freshness:
+          $ref: '#/components/schemas/SummaryFreshness'
+        console_url:
+          type: string
+          format: uri
+
+    SummarySourceItem:
+      type: object
+      required:
+        - source_id
+        - sequence
+        - state
+        - committed_at
+        - evaluated_at
+        - summary
+        - freshness
+        - console_url
+      properties:
+        source_id:
+          $ref: '#/components/schemas/UUID'
+        sequence:
+          type: ['integer', 'null']
+          format: int64
+          minimum: 1
+        state:
+          type: string
+          enum: [never_reported, pending, ready, partial, failed, superseded]
+        committed_at:
+          type: ['string', 'null']
+          format: date-time
+        evaluated_at:
+          type: ['string', 'null']
+          format: date-time
+        summary:
+          oneOf:
+            - $ref: '#/components/schemas/SummaryCounts'
+            - type: 'null'
+        freshness:
+          $ref: '#/components/schemas/SummaryFreshness'
+        console_url:
+          type: string
+          format: uri
+
+    SummaryResponse:
+      type: object
+      required:
+        - schema
+        - as_of
+        - retry_after_seconds
+        - feeds_healthy
+        - total_sources
+        - truncated
+        - sources
+      properties:
+        schema:
+          type: string
+          const: patchkeep.summary.v1
+        as_of:
+          type: string
+          format: date-time
+        retry_after_seconds:
+          type: integer
+          enum: [0, 5, 10, 15, 30]
+        feeds_healthy:
+          type: boolean
+        total_sources:
+          type: integer
+          minimum: 0
+        truncated:
+          type: boolean
+        sources:
+          type: array
+          maxItems: 64
+          items:
+            $ref: '#/components/schemas/SummarySourceItem'
+
+    DiagChallengeResponse:
+      type: object
+      required: [challenge, bits, expires_in]
+      properties:
+        challenge:
+          type: string
+        bits:
+          type: integer
+          const: 18
+        expires_in:
+          type: integer
+          minimum: 1
+          examples: [60]
+
+    DiagBundle:
+      type: object
+      additionalProperties: false
+      required: [schema_v, report_id, created_at, tier, trigger, cli, env]
+      properties:
+        schema_v:
+          type: integer
+          const: 1
+        report_id:
+          $ref: '#/components/schemas/LowercaseUUID'
+        created_at:
+          type: string
+          format: date-time
+        tier:
+          type: string
+          enum: [standard, expanded]
+        trigger:
+          type: string
+          enum:
+            - discover_empty
+            - discover_unsupported
+            - project_malformed
+            - project_empty
+            - sort_feedback
+            - helper_error
+            - network_error
+            - panic
+            - manual
+        cli:
+          type: object
+          additionalProperties: false
+          required: [version, mode]
+          properties:
+            version:
+              type: string
+              pattern: '^(?:unknown|dev|v?[0-9]{1,6}(?:\.[0-9]{1,6}){0,3})$'
+            mode:
+              type: string
+              enum: [interactive, collect, setup, zero, manual]
+            args_shape:
+              type: array
+              maxItems: 32
+              items:
+                type: string
+                enum:
+                  - --config
+                  - --review
+                  - --scheduled
+                  - --plain
+                  - --setup
+                  - --zero-identity
+                  - --explain
+                  - --save
+                  - --dir
+                  - --stack
+                  - --format
+                  - --send
+                  - --out
+                  - --version
+                  - --help
+                  - collect
+                  - report-issue
+                  - <path>
+                  - <file>
+                  - <dir>
+                  - <value>
+        env:
+          type: object
+          additionalProperties: false
+          required: [goos, goarch, is_tty, is_utf8, term_width, ssh_session, cwd_exists, has_proxy_env]
+          properties:
+            goos:
+              type: string
+              enum: [darwin, linux, windows, freebsd, openbsd, netbsd, other]
+            goarch:
+              type: string
+              enum: [amd64, arm64, '386', arm, other]
+            os_release:
+              type: string
+              pattern: '^[0-9]{1,6}(?:\.[0-9]{1,6}){0,3}$'
+            shell:
+              type: string
+              enum: [zsh, bash, fish, sh, dash, ksh, pwsh, other]
+            term:
+              type: string
+              enum: [screen, screen-256color, xterm, xterm-256color, tmux-256color, dumb, linux, vt100, other]
+            term_program:
+              type: string
+              enum: [Apple_Terminal, iTerm.app, vscode, tmux, WezTerm, ghostty, other]
+            is_tty:
+              type: boolean
+            is_utf8:
+              type: boolean
+            term_width:
+              type: integer
+            ssh_session:
+              type: boolean
+            cwd_exists:
+              type: boolean
+            has_proxy_env:
+              type: boolean
+            tools:
+              type: object
+              propertyNames:
+                enum: [git, go, node, npm, pnpm, yarn, python3, uv, pip]
+              additionalProperties:
+                type: string
+                pattern: '^[0-9]{1,6}(?:\.[0-9]{1,6}){1,3}$'
+            patchkeep_flags:
+              type: object
+              propertyNames:
+                enum: [has_console_url, has_console_ca, has_diag_url, no_diagnostics]
+              additionalProperties:
+                type: boolean
+        discovery:
+          type: object
+          additionalProperties: false
+          properties:
+            used_git:
+              type: boolean
+            git_err_class:
+              type: string
+              enum: [not_git_repo, git_missing, git_failed, git_timeout, permission_denied, other]
+            walk_depth_hit:
+              type: boolean
+            files_scanned:
+              type: integer
+              minimum: 0
+            scannable_by_type:
+              type: object
+              propertyNames:
+                $ref: '#/components/schemas/DiagManifestType'
+              additionalProperties:
+                type: integer
+                minimum: 0
+            other_by_type:
+              type: object
+              propertyNames:
+                $ref: '#/components/schemas/DiagManifestType'
+              additionalProperties:
+                type: integer
+                minimum: 0
+            max_manifest_depth:
+              type: integer
+              minimum: 0
+        sorting:
+          type: object
+          additionalProperties: false
+          properties:
+            detected_format:
+              type: string
+              enum: [CycloneDX, SPDX, Go binary, cyclonedx, spdx, projection, go-binary, unknown]
+            input_bytes:
+              type: integer
+              minimum: 0
+            recognized_top_keys:
+              type: array
+              items:
+                type: string
+                enum:
+                  - bomFormat
+                  - specVersion
+                  - spdxVersion
+                  - SPDXID
+                  - format
+                  - components
+                  - packages
+                  - dependencies
+                  - rows
+                  - go_mod
+                  - metadata
+                  - omitted_count
+            other_top_key_count:
+              type: integer
+              minimum: 0
+            counts:
+              type: object
+              additionalProperties: false
+              properties:
+                sendable: {type: integer, minimum: 0}
+                tracked: {type: integer, minimum: 0}
+                pending: {type: integer, minimum: 0}
+                kept: {type: integer, minimum: 0}
+                not_covered: {type: integer, minimum: 0}
+                omitted: {type: integer, minimum: 0}
+                packages: {type: integer, minimum: 0}
+            reason_counts:
+              type: object
+              maxProperties: 64
+              propertyNames:
+                $ref: '#/components/schemas/DiagSortingReason'
+              additionalProperties:
+                type: integer
+                minimum: 0
+            ecosystem_counts:
+              type: object
+              maxProperties: 64
+              propertyNames:
+                $ref: '#/components/schemas/DiagEcosystemOrTypeKey'
+              additionalProperties:
+                type: integer
+                minimum: 0
+            by_type:
+              type: object
+              maxProperties: 64
+              propertyNames:
+                $ref: '#/components/schemas/DiagEcosystemOrTypeKey'
+              additionalProperties:
+                type: integer
+                minimum: 0
+        error:
+          type: object
+          additionalProperties: false
+          properties:
+            class:
+              type: string
+              enum:
+                - discover_empty
+                - discover_unsupported
+                - project_malformed
+                - project_too_large
+                - project_too_many
+                - project_empty
+                - helper_missing
+                - helper_nonzero
+                - helper_bad_json
+                - network_error
+                - http_5xx
+                - tls_error
+                - timeout
+                - panic
+                - other
+            http_status:
+              type: integer
+            exit_code:
+              type: integer
+            stack_frames:
+              type: array
+              maxItems: 32
+              items:
+                type: string
+                pattern: '^(?:cmd|internal)/[A-Za-z0-9_/-]+(?:\.[A-Za-z0-9_/-]+)*\.go:[0-9]{1,6}$'
+        trace:
+          type: array
+          maxItems: 40
+          items:
+            type: object
+            additionalProperties: false
+            required: [t_ms, step, outcome]
+            properties:
+              t_ms:
+                type: integer
+                format: int64
+              step:
+                type: string
+                enum: [start, discover, git_ls_files, walk_dir, helper_run, project, review, pair, send, panic]
+              outcome:
+                type: string
+                enum: [ok, empty, unsupported, malformed, error, timeout, skipped, fallback]
+        expanded:
+          type: object
+          additionalProperties: false
+          description: Must be omitted when `tier == "standard"`.
+          properties:
+            user_note:
+              type: string
+              maxLength: 500
+            sanitized_cwd:
+              type: string
+            relative_manifests:
+              type: array
+              maxItems: 64
+              items:
+                type: string
+                maxLength: 160
+            path_dirs:
+              type: array
+              maxItems: 32
+              items:
+                type: string
+            helper_stderr:
+              type: string
+              maxLength: 4096
+            error_message:
+              type: string
+              maxLength: 512
+            held_samples:
+              type: array
+              maxItems: 25
+              items:
+                type: object
+                additionalProperties: false
+                required: [ecosystem, name, version, reason]
+                properties:
+                  ecosystem: {type: string}
+                  name: {type: string}
+                  version: {type: string}
+                  reason: {type: string}
+
+    DiagManifestType:
+      type: string
+      enum:
+        - package-lock.json
+        - npm-shrinkwrap.json
+        - go.work
+        - go.mod
+        - uv.lock
+        - requirements.txt
+        - sbom:cyclonedx
+        - sbom:spdx
+        - pnpm-lock.yaml
+        - yarn.lock
+        - Cargo.lock
+        - poetry.lock
+        - Pipfile.lock
+        - Gemfile.lock
+        - composer.lock
+        - packages.lock.json
+        - pom.xml
+        - gradle.lockfile
+
+    DiagSortingReason:
+      type: string
+      enum:
+        - matches a private pattern
+        - shares org with this repo — likely private
+        - names a registry or download location
+        - internal or unqualified host
+        - local or unpublished version
+        - no package URL
+        - malformed package URL
+        - name Inbound cannot take
+        - reserved drill name
+        - local replacement
+        - the inventory's own subject, not a dependency
+        - looks public; kept local by your choice
+        - installed from another publisher; not covered
+        - origin unknown; not covered
+        - installed from the distribution's backports; not covered
+        - origin not stated (only the PatchKeep host scan states it); not covered
+        - distribution release unknown; not covered
+        - source package not stated; not covered
+        - version not in dpkg form; not covered
+        - distribution not supported yet; not covered
+        - matches a private pattern; not covered
+        - version not in apk form; not covered
+        - version not in rpm form; not covered
+        - from another tap
+        - tap not stated
+        - 'package type not monitored (covered: npm, golang, cargo, pypi, gem, nuget, composer, maven, hex, pub, githubactions, os-macos, brew, brew-cask, deb-ubuntu-<release>, deb-debian-<release>, apk-alpine-<release>; sent and waiting for data: swift, cocoapods, cran, hackage, luarocks, os-windows, os-linux-kernel, rpm-<distribution>-<release>)'
+
+    DiagEcosystemOrTypeKey:
+      oneOf:
+        - type: string
+          enum:
+            - npm
+            - golang
+            - cargo
+            - pypi
+            - gem
+            - nuget
+            - composer
+            - maven
+            - hex
+            - pub
+            - githubactions
+            - os-macos
+            - brew
+            - brew-cask
+            - swift
+            - cocoapods
+            - cran
+            - hackage
+            - luarocks
+            - os-windows
+            - os-linux-kernel
+            - alpm
+            - bitbucket
+            - bitnami
+            - conan
+            - conda
+            - cpan
+            - docker
+            - generic
+            - github
+            - huggingface
+            - julia
+            - mlflow
+            - oci
+            - opam
+            - otp
+            - qpkg
+            - swid
+            - vscode-extension
+            - other
+        - type: string
+          pattern: '^(deb-ubuntu-[0-9]{2}\.[0-9]{2}|deb-debian-[0-9]{1,2}|apk-alpine-[0-9]{1,2}\.[0-9]{1,2}|rpm-((rhel|rocky|alma|centos|ol)-[0-9]{1,2}|amzn-(2|20[0-9]{2})|fedora-[0-9]{2,3}|(opensuse|sles)-[0-9]{2}\.[0-9]))$'
+
+    DiagSubmitRequest:
+      type: object
+      additionalProperties: false
+      required: [challenge, nonce, bundle]
+      properties:
+        challenge:
+          type: string
+          minLength: 1
+          maxLength: 512
+        nonce:
+          type: string
+          pattern: '^(?:0|[1-9][0-9]{0,19})$'
+          description: Canonical unsigned decimal integer (no leading zeros) satisfying the SHA-256 PoW bound to `bundle`.
+        bundle:
+          $ref: '#/components/schemas/DiagBundle'
+
+    DiagSubmitResponse:
+      type: object
+      required: [report_id, reference, received_at]
+      properties:
+        report_id:
+          $ref: '#/components/schemas/LowercaseUUID'
+        reference:
+          type: string
+          pattern: '^PK-DIAG-[0-9A-F]{6}$'
+        received_at:
+          type: string
+          format: date-time
+
+    DiagErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string

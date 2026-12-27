@@ -1,0 +1,3 @@
+# Homebrew host fixture
+
+What `brew list --versions --formula`, `brew list --versions --cask`, `brew --cellar` and `brew --caskroom` would show on a Mac, and the install receipts (`INSTALL_RECEIPT.json`) Homebrew writes at install, for the host scan's macOS recipe. Hand-written from Homebrew's receipt layout (each receipt's `source.tap`); not a recording, and no name here is from a real machine. `zqtool` comes from another tap (`zqcorp/tools`) and is held; `zqnoreceipt` has no receipt and is held as "tap not stated"; `zqviewer` is a cask whose version holds a comma, sent with its version unknown.

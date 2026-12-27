@@ -1,0 +1,30 @@
+[package]
+name = "patchkeep-app"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "PatchKeep standalone native Rust local collector & desktop GUI (eframe/egui, zero WebView)"
+publish = false
+
+[[bin]]
+name = "PatchKeep"
+path = "src/main.rs"
+
+# Pure Rust native GUI (glow backend, no WebView / no Tauri / no JS runtime).
+[dependencies]
+eframe = { version = "0.31", default-features = false, features = ["glow", "default_fonts", "x11", "wayland"] }
+
+# winit 0.30 enables objc2-foundation's legacy dispatch feature on macOS.
+# Remove this local adapter once the windowing stack uses dispatch2 directly.
+[patch.crates-io]
+patchkeep-main-queue = { path = "src/main-queue", package = "dispatch" }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+objc2-foundation = { version = "0.2.2", features = ["dispatch", "NSThread"] }
+core-foundation = "0.9.4"
+
+# The macOS run loop must execute on the process's main thread.
+[[test]]
+name = "main_queue"
+path = "src/main-queue/test.rs"
+harness = false

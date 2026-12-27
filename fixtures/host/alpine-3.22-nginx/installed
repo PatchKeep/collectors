@@ -1,0 +1,662 @@
+C:Q132b89b13ebb9b594db31d075460=
+P:alpine-baselayout
+V:1.0.0-r0
+A:x86_64
+S:100000
+I:200000
+T:alpine-baselayout (fixture)
+U:https://alpinelinux.org/
+L:MIT
+o:alpine-baselayout
+m:Fixture <fixture@capture.localhost>
+t:1730000000
+
+C:Q1e8d9d3d12ba94f591542fcea462=
+P:apk-tools
+V:2.12.6-r0
+A:x86_64
+S:100000
+I:200000
+T:apk-tools (fixture)
+U:https://alpinelinux.org/
+L:MIT
+o:apk-tools
+m:Fixture <fixture@capture.localhost>
+t:1730000000
+
+C:Q1c8a16b493c487d9f0d43546b842=
+P:bash
+V:4.4.12-r1
+A:x86_64
+S:100000
+I:200000
+T:bash (fixture)
+U:https://alpinelinux.org/
+L:MIT
+o:bash
+m:Fixture <fixture@capture.localhost>
+t:1730000000
+
+C:Q1f20a0cb909d71a59fe76ea8998d=
+P:brotli
+V:1.0.9-r0
+A:x86_64
+S:100000
+I:200000
+T:brotli (fixture)
+U:https://alpinelinux.org/
+L:MIT
+o:brotli
+m:Fixture <fixture@capture.localhost>
+t:1730000000
+
+C:Q12f106f27fa1f28a8a4e02aeb10d=
+P:busybox
+V:1.36.1-r30
+A:x86_64
+S:100000
+I:200000
+T:busybox (fixture)
+U:https://alpinelinux.org/
+L:MIT
+o:busybox
+m:Fixture <fixture@capture.localhost>
+t:1730000000
+
+C:Q1afba43db7abc79778784fd3a488=
+P:c-ares
+V:1.34.8-r0
+A:x86_64
+S:100000
+I:200000
+T:c-ares (fixture)
+U:https://alpinelinux.org/
+L:MIT
+o:c-ares
+m:Fixture <fixture@capture.localhost>
+t:1730000000
+
+C:Q1888c07c6bc854efc207f081178b=
+P:ca-certificates
+V:1.0.0-r0
+A:x86_64
+S:100000
+I:200000
+T:ca-certificates (fixture)
+U:https://alpinelinux.org/
+L:MIT
+o:ca-certificates
+m:Fixture <fixture@capture.localhost>
+t:1730000000
+
+C:Q15300d17a1d695bd411e4cdf96f9=
+P:curl
+V:8.14.1-r4
+A:x86_64
+S:100000
+I:200000
+T:curl (fixture)
+U:https://alpinelinux.org/
+L:MIT
+o:curl
+m:Fixture <fixture@capture.localhost>
+t:1730000000
+
+C:Q131c0757171c8634ce839c7caa07=
+P:expat
+V:2.10.0-r0
+A:x86_64
+S:100000
+I:200000
+T:expat (fixture)
+U:https://alpinelinux.org/
+L:MIT
+o:expat
+m:Fixture <fixture@capture.localhost>
+t:1730000000
+
+C:Q13eb5c1e0099c94a2100b644365b=
+P:gdbm
+V:1.0.0-r0
+A:x86_64
+S:100000
+I:200000
+T:gdbm (fixture)
+U:https://alpinelinux.org/
+L:MIT
+o:gdbm
+m:Fixture <fixture@capture.localhost>
+t:1730000000
+
+C:Q146f1a0bd5592a2f9244ca321b12=
+P:git
+V:2.48.1-r0
+A:x86_64
+S:100000
+I:200000
+T:git (fixture)
+U:https://alpinelinux.org/
+L:MIT
+o:git
+m:Fixture <fixture@capture.localhost>
+t:1730000000
+
+C:Q135ced0a2f0ad35bdc9ae075ee21=
+P:gmp
+V:6.2.1-r1
+A:x86_64
+S:100000
+I:200000
+T:gmp (fixture)
+U:https://alpinelinux.org/
+L:MIT
+o:gmp
+m:Fixture <fixture@capture.localhost>
+t:1730000000
+
+C:Q1344ddedf2d0e342c11eea21006c=
+P:gnutls
+V:3.8.13-r0
+A:x86_64
+S:100000
+I:200000
+T:gnutls (fixture)
+U:https://alpinelinux.org/
+L:MIT
+o:gnutls
+m:Fixture <fixture@capture.localhost>
+t:1730000000
+
+C:Q133c82da51eed2013f92da00f04a=
+P:htop
+V:3.4.1-r0
+A:x86_64
+S:100000
+I:200000
+T:htop (fixture)
+U:https://alpinelinux.org/
+L:MIT
+o:htop
+m:Fixture <fixture@capture.localhost>
+t:1730000000
+
+C:Q19ccfa8229e1def8e7fc1fd8f7ad=
+P:icu
+V:76.1-r1
+A:x86_64
+S:100000
+I:200000
+T:icu (fixture)
+U:https://alpinelinux.org/
+L:MIT
+o:icu
+m:Fixture <fixture@capture.localhost>
+t:1730000000
+
+C:Q1e47f0d8b85437c0b7fcb24458bc=
+P:jq
+V:1.8.1-r0
+A:x86_64
+S:100000
+I:200000
+T:jq (fixture)
+U:https://alpinelinux.org/
+L:MIT
+o:jq
+m:Fixture <fixture@capture.localhost>
+t:1730000000
+
+C:Q1ac9c40fdd3fd2e1fa6a7b3e5c31=
+P:krb5
+V:1.20.3-r0
+A:x86_64
+S:100000
+I:200000
+T:krb5 (fixture)
+U:https://alpinelinux.org/
+L:MIT
+o:krb5
+m:Fixture <fixture@capture.localhost>
+t:1730000000
+
+C:Q112154cad4f746d9cfa422ab2f85=
+P:libarchive
+V:3.7.5-r0
+A:x86_64
+S:100000
+I:200000
+T:libarchive (fixture)
+U:https://alpinelinux.org/
+L:MIT
+o:libarchive
+m:Fixture <fixture@capture.localhost>
+t:1730000000
+
+C:Q10dad7f427b38258a597f55e3a1a=
+P:libcrypto3
+V:3.5.9-r1
+A:x86_64
+S:100000
+I:200000
+T:libcrypto3 (fixture)
+U:https://alpinelinux.org/
+L:MIT
+o:openssl
+m:Fixture <fixture@capture.localhost>
+t:1730000000
+
+C:Q1e9786ecf9dff5d5fe68ac9f6718=
+P:libcurl
+V:8.14.1-r4
+A:x86_64
+S:100000
+I:200000
+T:libcurl (fixture)
+U:https://alpinelinux.org/
+L:MIT
+o:curl
+m:Fixture <fixture@capture.localhost>
+t:1730000000
+
+C:Q12c0d2e15cfeb57ee73c16304c74=
+P:libffi
+V:1.0.0-r0
+A:x86_64
+S:100000
+I:200000
+T:libffi (fixture)
+U:https://alpinelinux.org/
+L:MIT
+o:libffi
+m:Fixture <fixture@capture.localhost>
+t:1730000000
+
+C:Q1f3e1b5ec6cac87bb9eedc78ba55=
+P:libidn2
+V:2.1.1-r0
+A:x86_64
+S:100000
+I:200000
+T:libidn2 (fixture)
+U:https://alpinelinux.org/
+L:MIT
+o:libidn2
+m:Fixture <fixture@capture.localhost>
+t:1730000000
+
+C:Q1c6294652c68649b73795384fdb9=
+P:libssh2
+V:1.11.1-r3
+A:x86_64
+S:100000
+I:200000
+T:libssh2 (fixture)
+U:https://alpinelinux.org/
+L:MIT
+o:libssh2
+m:Fixture <fixture@capture.localhost>
+t:1730000000
+
+C:Q1fdfd0945ac3a45bcaa0a4d13b1e=
+P:libssl3
+V:3.5.9-r1
+A:x86_64
+S:100000
+I:200000
+T:libssl3 (fixture)
+U:https://alpinelinux.org/
+L:MIT
+o:openssl
+m:Fixture <fixture@capture.localhost>
+t:1730000000
+
+C:Q1a97f8e7458f05e4c81fbb86e238=
+P:libtasn1
+V:4.20.0-r0
+A:x86_64
+S:100000
+I:200000
+T:libtasn1 (fixture)
+U:https://alpinelinux.org/
+L:MIT
+o:libtasn1
+m:Fixture <fixture@capture.localhost>
+t:1730000000
+
+C:Q1dec464b0b677b54b2700d96c6ca=
+P:libunistring
+V:1.0.0-r0
+A:x86_64
+S:100000
+I:200000
+T:libunistring (fixture)
+U:https://alpinelinux.org/
+L:MIT
+o:libunistring
+m:Fixture <fixture@capture.localhost>
+t:1730000000
+
+C:Q108782525c6af7fda7de2664228c=
+P:libxml2
+V:2.13.9-r1
+A:x86_64
+S:100000
+I:200000
+T:libxml2 (fixture)
+U:https://alpinelinux.org/
+L:MIT
+o:libxml2
+m:Fixture <fixture@capture.localhost>
+t:1730000000
+
+C:Q1b61f4aa7101c2609f4206a82542=
+P:libxslt
+V:1.1.43-r4
+A:x86_64
+S:100000
+I:200000
+T:libxslt (fixture)
+U:https://alpinelinux.org/
+L:MIT
+o:libxslt
+m:Fixture <fixture@capture.localhost>
+t:1730000000
+
+C:Q19a280d3d013561e45c5e1790f2f=
+P:linux-pam
+V:1.5.1-r0
+A:x86_64
+S:100000
+I:200000
+T:linux-pam (fixture)
+U:https://alpinelinux.org/
+L:MIT
+o:linux-pam
+m:Fixture <fixture@capture.localhost>
+t:1730000000
+
+C:Q19cbc9969e9db31e2a7f8c057a36=
+P:lz4
+V:1.9.3-r1
+A:x86_64
+S:100000
+I:200000
+T:lz4 (fixture)
+U:https://alpinelinux.org/
+L:MIT
+o:lz4
+m:Fixture <fixture@capture.localhost>
+t:1730000000
+
+C:Q1a675e60467e7230c6556edcc1be=
+P:musl
+V:1.2.5-r12
+A:x86_64
+S:100000
+I:200000
+T:musl (fixture)
+U:https://alpinelinux.org/
+L:MIT
+o:musl
+m:Fixture <fixture@capture.localhost>
+t:1730000000
+
+C:Q15cf8d5fd97a4468b2185dd73535=
+P:ncurses
+V:6.4_p20230424-r0
+A:x86_64
+S:100000
+I:200000
+T:ncurses (fixture)
+U:https://alpinelinux.org/
+L:MIT
+o:ncurses
+m:Fixture <fixture@capture.localhost>
+t:1730000000
+
+C:Q19072d9bb0028145f889ddf038b3=
+P:nghttp2
+V:1.57.0-r0
+A:x86_64
+S:100000
+I:200000
+T:nghttp2 (fixture)
+U:https://alpinelinux.org/
+L:MIT
+o:nghttp2
+m:Fixture <fixture@capture.localhost>
+t:1730000000
+
+C:Q158a3ed6f2965252c6ac4957d95f=
+P:nginx
+V:1.28.3-r10
+A:x86_64
+S:100000
+I:200000
+T:nginx (fixture)
+U:https://alpinelinux.org/
+L:MIT
+o:nginx
+m:Fixture <fixture@capture.localhost>
+t:1730000000
+
+C:Q17fcaf48594d38331b9fa88b93be=
+P:openldap
+V:2.4.57-r1
+A:x86_64
+S:100000
+I:200000
+T:openldap (fixture)
+U:https://alpinelinux.org/
+L:MIT
+o:openldap
+m:Fixture <fixture@capture.localhost>
+t:1730000000
+
+C:Q1eeaf0316531895c4e2373364b92=
+P:openssh
+V:10.0_p1-r11
+A:x86_64
+S:100000
+I:200000
+T:openssh (fixture)
+U:https://alpinelinux.org/
+L:MIT
+o:openssh
+m:Fixture <fixture@capture.localhost>
+t:1730000000
+
+C:Q1c898fa1e7226427010e329971e8=
+P:openssl
+V:3.5.9-r1
+A:x86_64
+S:100000
+I:200000
+T:openssl (fixture)
+U:https://alpinelinux.org/
+L:MIT
+o:openssl
+m:Fixture <fixture@capture.localhost>
+t:1730000000
+
+C:Q11fd916bafcd26e8347e6c454759=
+P:pcre2
+V:10.46-r1
+A:x86_64
+S:100000
+I:200000
+T:pcre2 (fixture)
+U:https://alpinelinux.org/
+L:MIT
+o:pcre2
+m:Fixture <fixture@capture.localhost>
+t:1730000000
+
+C:Q115b94a66acd70379828a529996c=
+P:perl
+V:5.38.1-r0
+A:x86_64
+S:100000
+I:200000
+T:perl (fixture)
+U:https://alpinelinux.org/
+L:MIT
+o:perl
+m:Fixture <fixture@capture.localhost>
+t:1730000000
+
+C:Q180dd0a3e16d05b975a9fa37f27c=
+P:python3
+V:3.12.16-r0
+A:x86_64
+S:100000
+I:200000
+T:python3 (fixture)
+U:https://alpinelinux.org/
+L:MIT
+o:python3
+m:Fixture <fixture@capture.localhost>
+t:1730000000
+
+C:Q12d9e02a8a394d595c1ab54f6315=
+P:readline
+V:1.0.0-r0
+A:x86_64
+S:100000
+I:200000
+T:readline (fixture)
+U:https://alpinelinux.org/
+L:MIT
+o:readline
+m:Fixture <fixture@capture.localhost>
+t:1730000000
+
+C:Q16d64a5ee3d4875588bfd6dfd8a7=
+P:sqlite
+V:3.49.2-r1
+A:x86_64
+S:100000
+I:200000
+T:sqlite (fixture)
+U:https://alpinelinux.org/
+L:MIT
+o:sqlite
+m:Fixture <fixture@capture.localhost>
+t:1730000000
+
+C:Q1836c626d52f3fb2ea543ad89ef4=
+P:sudo
+V:1.9.12_p2-r0
+A:x86_64
+S:100000
+I:200000
+T:sudo (fixture)
+U:https://alpinelinux.org/
+L:MIT
+o:sudo
+m:Fixture <fixture@capture.localhost>
+t:1730000000
+
+C:Q1680254bad1d7ca0d65ec46aaa31=
+P:tar
+V:1.34-r2
+A:x86_64
+S:100000
+I:200000
+T:tar (fixture)
+U:https://alpinelinux.org/
+L:MIT
+o:tar
+m:Fixture <fixture@capture.localhost>
+t:1730000000
+
+C:Q10542fffb639f09e7e578eae6a12=
+P:tzdata
+V:1.0.0-r0
+A:x86_64
+S:100000
+I:200000
+T:tzdata (fixture)
+U:https://alpinelinux.org/
+L:MIT
+o:tzdata
+m:Fixture <fixture@capture.localhost>
+t:1730000000
+
+C:Q144b44b55e06b9c116dff0276987=
+P:util-linux
+V:2.41.6-r1
+A:x86_64
+S:100000
+I:200000
+T:util-linux (fixture)
+U:https://alpinelinux.org/
+L:MIT
+o:util-linux
+m:Fixture <fixture@capture.localhost>
+t:1730000000
+
+C:Q1a7b1b2c28bc4a84d6acecb5b5df=
+P:xz-libs
+V:5.8.1-r0
+A:x86_64
+S:100000
+I:200000
+T:xz-libs (fixture)
+U:https://alpinelinux.org/
+L:MIT
+o:xz
+m:Fixture <fixture@capture.localhost>
+t:1730000000
+
+C:Q157968f12798767ae5da8b15a0c3=
+P:zlib
+V:1.4-r0
+A:x86_64
+S:100000
+I:200000
+T:zlib (fixture)
+U:https://alpinelinux.org/
+L:MIT
+o:zlib
+m:Fixture <fixture@capture.localhost>
+t:1730000000
+
+C:Q1acd30dd21f7fc5480250c002d34=
+P:zq-agent
+V:2.4.1-r0
+A:x86_64
+S:100000
+I:200000
+T:zq-agent (fixture)
+U:https://alpinelinux.org/
+L:MIT
+o:zq-agent
+m:Fixture <fixture@capture.localhost>
+t:1730000000
+
+C:Q13cb13dec7bdcb38bd6a999d3d12=
+P:zq-local-tool
+V:0.9.0-r0
+A:x86_64
+S:100000
+I:200000
+T:zq-local-tool (fixture)
+U:https://alpinelinux.org/
+L:MIT
+o:zq-local-tool
+m:Fixture <fixture@capture.localhost>
+t:1730000000
+
+C:Q18dc1c38584f98fe2a6fae3548ef=
+P:zstd-libs
+V:1.4.1-r0
+A:x86_64
+S:100000
+I:200000
+T:zstd-libs (fixture)
+U:https://alpinelinux.org/
+L:MIT
+o:zstd
+m:Fixture <fixture@capture.localhost>
+t:1730000000

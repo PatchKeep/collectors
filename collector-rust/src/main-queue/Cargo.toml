@@ -1,0 +1,14 @@
+[package]
+# Cargo requires a patch to match the package name requested by the parent.
+name = "dispatch"
+version = "0.2.0+patchkeep.1"
+description = "Private PatchKeep main queue adapter for objc2-foundation 0.2.2"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+[lib]
+path = "lib.rs"
+
+[dependencies]
+dispatch2 = { version = "0.3.1", default-features = false, features = ["alloc"] }

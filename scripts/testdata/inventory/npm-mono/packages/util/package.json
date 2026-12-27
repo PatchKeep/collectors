@@ -1,0 +1,1 @@
+{ "name": "lab-util", "version": "0.3.0", "dependencies": { "ms": "^2.1.3" }, "devDependencies": {"is-number": "^7.0.0"} }

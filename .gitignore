@@ -1,0 +1,33 @@
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+
+# Build outputs
+build/
+dist/
+target/
+*.exe
+*.dmg
+*.msi
+*.pkg
+*.AppImage
+
+# Local secrets & runtime state
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.p8
+.patchkeep/
+
+__pycache__/
+*.pyc
+.patkp/
+*.token
+*.log
+*.dsn
+*.pfx

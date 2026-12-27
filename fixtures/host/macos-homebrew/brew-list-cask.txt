@@ -1,0 +1,2 @@
+firefox 133.0
+zqviewer 4.2,1801

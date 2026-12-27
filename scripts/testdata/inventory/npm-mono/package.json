@@ -1,0 +1,2 @@
+{ "name": "lab-mono", "version": "0.0.0", "private": true, "workspaces": ["packages/*"],
+  "devDependencies": { "is-number": "^7.0.0" } }
