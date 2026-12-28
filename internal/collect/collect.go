@@ -27,15 +27,17 @@ import (
 // Config is the file named by --config, one per source. Relative paths are
 // read from the config file's directory.
 type Config struct {
-	Source  string   `json:"source"`     // the source ID from setup
-	URL     string   `json:"url"`        // Inbound's https origin
-	CA      string   `json:"ca_file"`    // PEM roots for Inbound
-	Token   string   `json:"token_file"` // the source's Report token
-	Spool   string   `json:"spool_dir"`  // state.json and the pending run
-	Input   string   `json:"input"`      // the inventory to read
-	Format  string   `json:"format"`     // "", cyclonedx, spdx, projection or go-binary
-	Private []string `json:"private_patterns"`
-	Consent string   `json:"consent_file"`
+	Source       string   `json:"source"`                       // the source ID from setup
+	URL          string   `json:"url"`                          // Inbound's https origin
+	CA           string   `json:"ca_file"`                      // PEM roots for Inbound
+	Token        string   `json:"token_file"`                   // the source's Report token
+	Spool        string   `json:"spool_dir"`                    // state.json and the pending run
+	Input        string   `json:"input"`                        // the inventory to read
+	Format       string   `json:"format"`                       // "", cyclonedx, spdx, projection or go-binary
+	Private      []string `json:"private_patterns"`
+	Consent      string   `json:"consent_file"`
+	SummaryURL   string   `json:"summary_url,omitempty"`        // optional pk-alert https origin for read-only summary (ADR-0052)
+	SummaryToken string   `json:"summary_token_file,omitempty"` // optional separate read-only summary token file (never Report token)
 }
 
 var (
@@ -249,6 +251,31 @@ func loadConfig(file string) (Config, error) {
 			return c, errConfig
 		}
 	}
+	if (c.SummaryURL != "") != (c.SummaryToken != "") {
+		return c, errConfig
+	}
+	if c.SummaryURL != "" {
+		su, serr := url.Parse(c.SummaryURL)
+		if serr != nil || su.Scheme != "https" || su.Opaque != "" || su.Host == "" || su.User != nil || (su.Path != "" && su.Path != "/") || su.RawQuery != "" || su.Fragment != "" {
+			return c, errConfig
+		}
+		if !filepath.IsAbs(c.SummaryToken) {
+			c.SummaryToken = filepath.Join(base, c.SummaryToken)
+		}
+		if filepath.Clean(c.SummaryToken) == filepath.Clean(c.Token) {
+			return c, errConfig
+		}
+		if r1, err1 := filepath.EvalSymlinks(c.Token); err1 == nil {
+			if r2, err2 := filepath.EvalSymlinks(c.SummaryToken); err2 == nil && r1 == r2 {
+				return c, errConfig
+			}
+		}
+		if fi1, err1 := os.Stat(c.Token); err1 == nil {
+			if fi2, err2 := os.Stat(c.SummaryToken); err2 == nil && os.SameFile(fi1, fi2) {
+				return c, errConfig
+			}
+		}
+	}
 	return c, nil
 }
 
@@ -325,6 +352,7 @@ type body struct {
 	// there are none, so a body without such rows is unchanged.
 	ByType        map[string]int `json:"omitted_by_type,omitempty"`
 	WorkloadClass string         `json:"workload_class,omitempty"`
+	HostRuntime   *HostRuntime   `json:"host_runtime,omitempty"`
 	Chunk         *chunkRef      `json:"chunk,omitempty"`
 	Components    []Row          `json:"components"`
 }
@@ -368,6 +396,9 @@ func validateReportBody(b body, at time.Time, encoded []byte) error {
 		return ErrTooMany
 	}
 	if b.WorkloadClass != "" && b.WorkloadClass != "repo" && b.WorkloadClass != "host" && b.WorkloadClass != "k8s" {
+		return ErrMalformed
+	}
+	if !validHostRuntime(b.HostRuntime) {
 		return ErrMalformed
 	}
 	if b.Components == nil || len(b.Components) > reportwire.MaxRows {
@@ -440,7 +471,7 @@ func encode(p Projection, run string, seq int64, at time.Time, chunkRows int) ([
 	}
 	var out [][]byte
 	for i, g := range groups {
-		b := body{Run: run, Sequence: seq, Collected: at.Format(time.RFC3339), Omitted: p.Omitted, ByType: p.ByType, WorkloadClass: p.WorkloadClass, Components: g}
+		b := body{Run: run, Sequence: seq, Collected: at.Format(time.RFC3339), Omitted: p.Omitted, ByType: p.ByType, WorkloadClass: p.WorkloadClass, HostRuntime: p.HostRuntime, Components: g}
 		if len(b.ByType) == 0 {
 			b.ByType = nil
 		}
@@ -604,6 +635,28 @@ func fullReviewWithProjection(out io.Writer, sp *spool, st State, cfg Config, ru
 	}
 	if p.DevOmitted > 0 {
 		fmt.Fprintf(out, "%s excluded by default (production dependencies only).\n", plural(p.DevOmitted, "devDependency", "devDependencies"))
+	}
+	if p.HostRuntime != nil {
+		rk := p.HostRuntime.RunningKernel
+		if rk == "" {
+			rk = "unknown"
+		}
+		rb := ""
+		if p.HostRuntime.RebootRequired != nil {
+			if *p.HostRuntime.RebootRequired {
+				rb = " (reboot required)"
+			} else {
+				rb = " (no reboot required)"
+			}
+		}
+		fmt.Fprintf(out, "Host runtime (sent with inventory): running kernel %s%s.\n", rk, rb)
+	}
+	if p.HostCandidateUpdates > 0 {
+		line := fmt.Sprintf("Local apt review hint (not sent): %s have a newer candidate in apt's local cache", plural(p.HostCandidateUpdates, "installed package", "installed packages"))
+		if len(p.HostManualRoots) > 0 {
+			line += fmt.Sprintf(" (manually installed include: %s)", strings.Join(p.HostManualRoots, ", "))
+		}
+		fmt.Fprintln(out, line+".")
 	}
 	if len(p.KernelHeadersOmitted) > 0 {
 		fmt.Fprintf(out, "Kernel header-only source packages omitted (%d; no linux-image-* installed):\n", len(p.KernelHeadersOmitted))

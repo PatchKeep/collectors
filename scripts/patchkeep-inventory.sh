@@ -1586,8 +1586,14 @@ host_alpine() {
     printf '%s\t%s\n' "$p" "$r"
   done <"$new.orig" >>"$new.err"
   mv "$new.err" "$new.orig"
+  host_rk=$(safe uname -r 2>/dev/null | LC_ALL=C tr -cd 'A-Za-z0-9.+~_-' | cut -c1-96 || true)
+  case "$host_rk" in [0-9]*) ;; *) host_rk= ;; esac
+  host_rr=false
+  [ -f "${PK_REBOOT_FILE:-/var/run/reboot-required}" ] && host_rr=true
   { printf '{"bomFormat":"CycloneDX","specVersion":"1.5","metadata":{"tools":{"components":[{"type":"application","name":"patchkeep-inventory.sh --stack host"}]},'
-    printf '"properties":[{"name":"patchkeep:host:system","value":"%s %s"}]},"components":[' "$id" "$vid"
+    printf '"properties":[{"name":"patchkeep:host:system","value":"%s %s"}' "$id" "$vid"
+    [ -n "$host_rk" ] && printf ',{"name":"patchkeep:host:running_kernel","value":"%s"}' "$host_rk"
+    printf ',{"name":"patchkeep:host:reboot_required","value":"%s"}]},"components":[' "$host_rr"
     awk -F'\t' -v vid="$vid" '
       function pct(s) { gsub(/%/, "%25", s); gsub(/:/, "%3A", s); gsub(/\+/, "%2B", s); gsub(/@/, "%40", s); return s }
       FNR == NR { o[$1] = $2; next }
@@ -1633,8 +1639,14 @@ host_rpm() {
     opensuse-leap) vendors='openSUSE' ;;
     sles) vendors='SUSE LLC <https://www.suse.com/>' ;;
   esac
+  host_rk=$(safe uname -r 2>/dev/null | LC_ALL=C tr -cd 'A-Za-z0-9.+~_-' | cut -c1-96 || true)
+  case "$host_rk" in [0-9]*) ;; *) host_rk= ;; esac
+  host_rr=false
+  [ -f "${PK_REBOOT_FILE:-/var/run/reboot-required}" ] && host_rr=true
   { printf '{"bomFormat":"CycloneDX","specVersion":"1.5","metadata":{"tools":{"components":[{"type":"application","name":"patchkeep-inventory.sh --stack host"}]},'
-    printf '"properties":[{"name":"patchkeep:host:system","value":"%s %s"}]},"components":[' "$id" "$vid"
+    printf '"properties":[{"name":"patchkeep:host:system","value":"%s %s"}' "$id" "$vid"
+    [ -n "$host_rk" ] && printf ',{"name":"patchkeep:host:running_kernel","value":"%s"}' "$host_rk"
+    printf ',{"name":"patchkeep:host:reboot_required","value":"%s"}]},"components":[' "$host_rr"
     awk -F'\t' -v id="$id" -v vid="$vid" -v vendors="$vendors" '
       function pct(s) { gsub(/%/, "%25", s); gsub(/:/, "%3A", s); gsub(/\+/, "%2B", s); gsub(/@/, "%40", s); gsub(/\^/, "%5E", s); return s }
       BEGIN { n = split(vendors, vs, "|"); for (i = 1; i <= n; i++) own[vs[i]] = 1 }
@@ -1795,8 +1807,41 @@ AWK
     printf '%s\t%s\n' "$p" "$r"
   done <"$new.orig" >"$new.err"
   mv "$new.err" "$new.orig"
+  host_rk=$(safe uname -r 2>/dev/null | LC_ALL=C tr -cd 'A-Za-z0-9.+~_-' | cut -c1-96 || true)
+  case "$host_rk" in [0-9]*) ;; *) host_rk= ;; esac
+  host_rr=false
+  [ -f "${PK_REBOOT_FILE:-/var/run/reboot-required}" ] && host_rr=true
+  # Local-only apt candidate & manual-root hints (for --review only; never sent to Inbound).
+  cand_count=0
+  manual_roots=
+  if [ -s "$new.pol" ]; then
+    awk -v native="$native" '
+      /^[^ ].*:$/ {
+        if (pkg != "" && inst != "" && cand != "" && cand != "(none)" && inst != cand) print pkg
+        pkg = substr($0, 1, length($0) - 1)
+        n = length(native) + 1
+        if (native != "" && substr(pkg, length(pkg) - n + 1) == ":" native) pkg = substr(pkg, 1, length(pkg) - n)
+        inst = ""; cand = ""; next
+      }
+      substr($0, 1, 13) == "  Installed: " { inst = $2; next }
+      substr($0, 1, 13) == "  Candidate: " { cand = $2; next }
+      END { if (pkg != "" && inst != "" && cand != "" && cand != "(none)" && inst != cand) print pkg }
+    ' "$new.pol" | sort -u >"$new.cand"
+    cand_count=$(wc -l <"$new.cand" | tr -d ' ')
+    if [ "$cand_count" -gt 0 ] && command -v apt-mark >/dev/null 2>&1; then
+      safe apt-mark showmanual 2>/dev/null | LC_ALL=C tr -cd 'A-Za-z0-9.+:\n-' | sort -u >"$new.man" || : >"$new.man"
+      if [ -s "$new.man" ]; then
+        manual_roots=$(awk 'FNR == NR { m[$1] = 1; next } ($1 in m) { print $1 }' "$new.man" "$new.cand" | head -8 | tr '\n' ',' | sed 's/,$//')
+      fi
+    fi
+  fi
   { printf '{"bomFormat":"CycloneDX","specVersion":"1.5","metadata":{"tools":{"components":[{"type":"application","name":"patchkeep-inventory.sh --stack host"}]},'
-    printf '"properties":[{"name":"patchkeep:host:system","value":"%s %s"}]},"components":[' "$id" "$vid"
+    printf '"properties":[{"name":"patchkeep:host:system","value":"%s %s"}' "$id" "$vid"
+    [ -n "$host_rk" ] && printf ',{"name":"patchkeep:host:running_kernel","value":"%s"}' "$host_rk"
+    printf ',{"name":"patchkeep:host:reboot_required","value":"%s"}' "$host_rr"
+    [ "$cand_count" -gt 0 ] && printf ',{"name":"patchkeep:host:candidate_updates","value":"%s"}' "$cand_count"
+    [ -n "$manual_roots" ] && printf ',{"name":"patchkeep:host:manual_roots","value":"%s"}' "$manual_roots"
+    printf ']},"components":['
     awk -F'\t' -v id="$id" -v vid="$vid" -v native="$native" '
       function pct(s) { gsub(/%/, "%25", s); gsub(/:/, "%3A", s); gsub(/\+/, "%2B", s); gsub(/@/, "%40", s); return s }
       FNR == NR { o[$1] = $2; next }
@@ -3286,7 +3331,17 @@ else
   esac
   [ -n "$note" ] && warn "Not read by this helper:$note (it reads npm, Go and Python only; PatchKeep also covers Rust crates, Ruby gems, NuGet packages, Composer packages and Maven artifacts, which the coding-agent prompt can inventory from their lockfiles; the rest is not covered)."
   if [ "$stack" = host ]; then
-    warn "This scan cannot see: software not installed by the package manager (a program copied into /usr/local or /opt, language packages from pip, npm or gem), containers or images on this machine, or whether it has restarted into the newest installed kernel (running now: $(uname -r 2>/dev/null || say unknown))."
+    if [ "$hostkind" = macos ]; then
+      warn "This scan cannot see: software not installed by Homebrew (a program copied into /usr/local or /opt, language packages from pip, npm or gem) or containers/images on this machine."
+    else
+      rb_txt=no
+      [ "${host_rr:-false}" = true ] && rb_txt=yes
+      if [ -n "${host_rk:-}" ]; then
+        warn "This scan cannot see: software not installed by the package manager (a program copied into /usr/local or /opt, language packages from pip, npm or gem) or containers/images on this machine. Host runtime sent with inventory: running kernel $host_rk (reboot required: $rb_txt)."
+      else
+        warn "This scan cannot see: software not installed by the package manager (a program copied into /usr/local or /opt, language packages from pip, npm or gem) or containers/images on this machine. Host runtime sent with inventory: reboot required: $rb_txt."
+      fi
+    fi
     if [ "$hostkind" = macos ]; then
       text 9 "Official Homebrew tap formulae and casks (homebrew/core, homebrew/cask) are matched against curated NVD and CISA KEV advisories (niche unmapped utilities are skipped rather than guessed); anything from another tap is held until you choose. macOS's own components are not listed."
       awk -F'\t' '{ printf "         %s %s %s%s\n", ($1 == "cask" ? "cask   " : "formula"), $2, $3, (($1 == "formula" && $4 == "homebrew/core") || ($1 == "cask" && $4 == "homebrew/cask") ? "" : ($4 == "" ? "  (tap not stated: held)" : "  (tap " $4 ": held)")) }' "$new.pkgs"
