@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/PatchKeep/collectors/internal/container"
 	"github.com/PatchKeep/collectors/internal/k8s"
 	"github.com/PatchKeep/collectors/internal/reportwire"
 )
@@ -517,6 +518,7 @@ type manifestTargetResult struct {
 	failed         bool
 	failCode       int
 	failErrCode    string
+	failErrMsg     string
 	failRetryable  bool
 	errMsg         string
 	reviewOutput   string
@@ -741,10 +743,11 @@ func runK8sSyncManifest(ctx context.Context, cfg k8sBatchConfig, out, errOut io.
 				res.label = fmt.Sprintf("target[%d]", i)
 			}
 
-			recordTargetErr := func(code int, ec, msg string, retryable bool) {
-				if res.failCode == 0 {
+			recordTargetErr := func(code int, ec, receiptMsg string, retryable bool) {
+				if res.failCode == 0 || code == ExitAuthFailure || code == ExitAuthzFailure || code == ExitPrivacyViolation || code == ExitConflict {
 					res.failCode = code
 					res.failErrCode = ec
+					res.failErrMsg = receiptMsg
 					res.failRetryable = retryable
 				}
 			}
@@ -817,12 +820,13 @@ func runK8sSyncManifest(ctx context.Context, cfg k8sBatchConfig, out, errOut io.
 					code, ec, retryable := classifyExitCode(cs.err)
 					res.failed = true
 					res.errMsg = describeIngestError(cs.err, ingestErrTargeted)
-					recordTargetErr(code, ec, res.errMsg, retryable)
+					safeMsg := receiptSafeErrorMessage(cs.err, ingestErrTargeted)
+					recordTargetErr(code, ec, safeMsg, retryable)
 					res.targetReceipts = append(res.targetReceipts, TargetReceipt{
 						Target:       res.label,
 						Status:       "error",
 						ErrorCode:    ec,
-						ErrorMessage: res.errMsg,
+						ErrorMessage: safeMsg,
 						Retryable:    retryable,
 					})
 					results[i] = res
@@ -862,18 +866,98 @@ func runK8sSyncManifest(ctx context.Context, cfg k8sBatchConfig, out, errOut io.
 				coverageScope = "combined"
 			}
 
-			// Group selected entries by external_key to detect regular/native-sidecar rollouts.
+			// Pre-resolve deferred verifiable targets (mirroring runK8sSync) BEFORE
+			// grouping by external_key so single-arch images canonicalize their OCI
+			// platform, multi-arch OCI indexes expand FallbackPlatforms cleanly, and
+			// running evidence beats duplicate template entries on the same key.
+			preScanned := make(map[int]*container.Result)
+			expanded := make([]k8s.Target, 0, len(selected))
+			for _, st := range selected {
+				ev := st.EvidenceLevel
+				if ev == "" || ev == "running" || st.Platform != "" {
+					expanded = append(expanded, st)
+					continue
+				}
+				if st.Verifiable && st.ImageRef != "" {
+					ociRes, serr := scanK8sTarget(ctx, st, cache)
+					if serr == nil && ociRes != nil {
+						if plat := canonicalK8sPlatform(ociRes.Platform); plat != "" {
+							st.Platform = plat
+							st.NodePlatformUnknown = false
+							st.FallbackPlatforms = nil
+							idx := len(expanded)
+							expanded = append(expanded, st)
+							preScanned[idx] = ociRes
+							continue
+						}
+					}
+					if serr != nil && errors.Is(serr, container.ErrPlatformNotFound) && len(st.FallbackPlatforms) > 0 {
+						for _, plat := range st.FallbackPlatforms {
+							tc := st
+							tc.Platform = canonicalK8sPlatform(plat)
+							tc.NodePlatformUnknown = false
+							tc.FallbackPlatforms = nil
+							expanded = append(expanded, tc)
+						}
+						continue
+					}
+					st.EvidenceLevel = "unresolved"
+					if serr == nil {
+						st.UnresolvedReason = "platform_unknown"
+					} else {
+						st.UnresolvedReason = unresolvedReasonForScanErr(serr)
+					}
+					st.Verifiable = false
+					if st.Platform == "" && len(st.FallbackPlatforms) == 1 {
+						st.Platform = canonicalK8sPlatform(st.FallbackPlatforms[0])
+						st.NodePlatformUnknown = false
+					} else if st.Platform == "" {
+						st.NodePlatformUnknown = true
+					}
+					st.FallbackPlatforms = nil
+					expanded = append(expanded, st)
+					continue
+				}
+				if len(st.FallbackPlatforms) > 0 {
+					for _, plat := range st.FallbackPlatforms {
+						tc := st
+						tc.Platform = canonicalK8sPlatform(plat)
+						tc.NodePlatformUnknown = false
+						tc.FallbackPlatforms = nil
+						expanded = append(expanded, tc)
+					}
+					continue
+				}
+				expanded = append(expanded, st)
+			}
+
+			localPlats := map[string]map[string]bool{}
+			for _, st := range expanded {
+				wlKey := st.Namespace + "\x00" + strings.ToLower(st.Workload) + "\x00" + st.Container
+				if localPlats[wlKey] == nil {
+					localPlats[wlKey] = map[string]bool{}
+				}
+				if st.Platform != "" {
+					localPlats[wlKey][st.Platform] = true
+				}
+			}
+
+			// Group expanded entries by canonical external_key.
+			type indexedBatchTarget struct {
+				idx int
+				tgt k8s.Target
+			}
 			type grp struct {
 				extKey   string
 				scopeKey string
 				dispName string
-				targets  []k8s.Target
+				targets  []indexedBatchTarget
 			}
 			var grpOrder []string
 			grps := map[string]*grp{}
-			for _, st := range selected {
+			for idx, st := range expanded {
 				wlKey := st.Namespace + "\x00" + strings.ToLower(st.Workload) + "\x00" + st.Container
-				mixedArch := len(platsByWorkload[wlKey]) > 1
+				mixedArch := len(platsByWorkload[wlKey]) > 1 || len(localPlats[wlKey]) > 1
 				ek, sk, dn := buildK8sTargetIdentity(rawClusterID, syncGroup, st, mixedArch, cfg.neutralLabels, neutralSalt)
 				g, ok := grps[ek]
 				if !ok {
@@ -881,7 +965,7 @@ func runK8sSyncManifest(ctx context.Context, cfg k8sBatchConfig, out, errOut io.
 					grps[ek] = g
 					grpOrder = append(grpOrder, ek)
 				}
-				g.targets = append(g.targets, st)
+				g.targets = append(g.targets, indexedBatchTarget{idx: idx, tgt: st})
 			}
 
 			var reviewBuf bytes.Buffer
@@ -890,10 +974,27 @@ func runK8sSyncManifest(ctx context.Context, cfg k8sBatchConfig, out, errOut io.
 
 			for _, ek := range grpOrder {
 				g := grps[ek]
+				// Enforce strict evidence-rank precedence per canonical external_key
+				// (running > completed_pod > configured_digest > registry_verified > unresolved).
+				maxRank := -1
+				for _, it := range g.targets {
+					if r := evidenceRank(it.tgt.EvidenceLevel); r > maxRank {
+						maxRank = r
+					}
+				}
+				ranked := make([]indexedBatchTarget, 0, len(g.targets))
+				for _, it := range g.targets {
+					if evidenceRank(it.tgt.EvidenceLevel) == maxRank {
+						ranked = append(ranked, it)
+					}
+				}
+				g.targets = ranked
+
 				var degradedGrp, divergentGrp, runningNodeUnknown, unverifiableGrp bool
 				distinctRefs := map[string]bool{}
 				firstUnres := ""
-				for _, st := range g.targets {
+				for _, it := range g.targets {
+					st := it.tgt
 					if st.DegradedIdentity {
 						degradedGrp = true
 					}
@@ -941,7 +1042,8 @@ func runK8sSyncManifest(ctx context.Context, cfg k8sBatchConfig, out, errOut io.
 					continue
 				}
 
-				tgt := g.targets[0]
+				first := g.targets[0]
+				tgt := first.tgt
 				evLevel := tgt.EvidenceLevel
 				if evLevel == "" {
 					evLevel = "running"
@@ -960,34 +1062,42 @@ func runK8sSyncManifest(ctx context.Context, cfg k8sBatchConfig, out, errOut io.
 
 				var merged Projection
 				if evLevel != "unresolved" {
-					ociRes, serr := scanK8sTarget(ctx, tgt, cache)
+					var ociRes *container.Result
+					var serr error
+					if cached, ok := preScanned[first.idx]; ok {
+						ociRes = cached
+					} else {
+						ociRes, serr = scanK8sTarget(ctx, tgt, cache)
+					}
 					if serr != nil {
 						evLevel = "unresolved"
 						unresReason = unresolvedReasonForScanErr(serr)
 					} else {
-						if tgt.Platform == "" && ociRes.Platform != "" {
-							tgt.Platform = ociRes.Platform
+						if plat := canonicalK8sPlatform(ociRes.Platform); tgt.Platform == "" && plat != "" {
+							tgt.Platform = plat
 							wlKey := tgt.Namespace + "\x00" + strings.ToLower(tgt.Workload) + "\x00" + tgt.Container
-							mixedArch := len(platsByWorkload[wlKey]) > 1
+							mixedArch := len(platsByWorkload[wlKey]) > 1 || len(localPlats[wlKey]) > 1
 							g.extKey, g.scopeKey, g.dispName = buildK8sTargetIdentity(rawClusterID, syncGroup, tgt, mixedArch, cfg.neutralLabels, neutralSalt)
 						}
 						imgProj, perr := Project(ociRes.CycloneDX, "cyclonedx", Rules{Private: privatePatterns})
 						if perr != nil {
 							code, ec, retryable := classifyExitCode(perr)
+							safeMsg := receiptSafeErrorMessage(perr, ingestErrTargeted)
 							targetFailed = true
 							targetErrs = append(targetErrs, perr.Error())
-							recordTargetErr(code, ec, perr.Error(), retryable)
-							res.targetReceipts = append(res.targetReceipts, TargetReceipt{Target: g.extKey, Status: "error", ErrorCode: ec, ErrorMessage: perr.Error(), Retryable: retryable})
+							recordTargetErr(code, ec, safeMsg, retryable)
+							res.targetReceipts = append(res.targetReceipts, TargetReceipt{Target: g.extKey, Status: "error", ErrorCode: ec, ErrorMessage: safeMsg, Retryable: retryable})
 							continue
 						}
 						parts := append([]Projection{imgProj}, extraParts...)
 						merged = mergeIngestProjections(parts...)
 						if !cfg.review {
 							if herr := checkHeldPolicy(merged, cfg.keepLocalHeld, cfg.strictHeld, cfg.ciMode, 0); herr != nil {
+								safeMsg := receiptSafeErrorMessage(herr, ingestErrTargeted)
 								targetFailed = true
 								targetErrs = append(targetErrs, herr.Error())
-								recordTargetErr(ExitPrivacyViolation, "privacy_policy_violation", herr.Error(), false)
-								res.targetReceipts = append(res.targetReceipts, TargetReceipt{Target: g.extKey, Status: "error", ErrorCode: "privacy_policy_violation", ErrorMessage: receiptSafeErrorMessage(herr, ingestErrTargeted)})
+								recordTargetErr(ExitPrivacyViolation, "privacy_policy_violation", safeMsg, false)
+								res.targetReceipts = append(res.targetReceipts, TargetReceipt{Target: g.extKey, Status: "error", ErrorCode: "privacy_policy_violation", ErrorMessage: safeMsg})
 								continue
 							}
 						}
@@ -1157,14 +1267,21 @@ func runK8sSyncManifest(ctx context.Context, cfg k8sBatchConfig, out, errOut io.
 		targetReceipts = append(targetReceipts, r.targetReceipts...)
 		if r.failed {
 			failedCount++
-			if failCode == 0 {
+			if failCode == 0 || r.failCode == ExitAuthFailure || r.failCode == ExitAuthzFailure || r.failCode == ExitPrivacyViolation || r.failCode == ExitConflict {
 				failCode = r.failCode
 				failErrCode = r.failErrCode
-				failErrMsg = r.errMsg
+				failErrMsg = r.failErrMsg
+				if failErrMsg == "" {
+					failErrMsg = r.errMsg
+				}
 				failRetryable = r.failRetryable
 			}
 			if cfg.ciMode {
-				fmt.Fprintf(errOut, "k8s sync: target failed: %s\n", r.errMsg)
+				msg := r.failErrMsg
+				if msg == "" {
+					msg = r.errMsg
+				}
+				fmt.Fprintf(errOut, "k8s sync: target failed: %s\n", msg)
 			} else {
 				fmt.Fprintf(errOut, "k8s sync: %s failed: %s\n", r.label, r.errMsg)
 			}

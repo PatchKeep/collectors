@@ -205,7 +205,7 @@
   },
   "integrations/github-action/action.yml": {
     "mode": "100644",
-    "sha256": "7a49ea7d8775f57192855d14cde70ece12c1ea51e3dccfb6b37ae043e7255e6f"
+    "sha256": "e89e1201221f4553eeb15f5e9a9767250be4af6dc1259566e767bb0af9df76dd"
   },
   "integrations/homebrew/patkp.rb.tmpl": {
     "mode": "100644",
@@ -217,7 +217,7 @@
   },
   "internal/collect/cli_ux_test.go": {
     "mode": "100644",
-    "sha256": "2de3b13d3db130e410af6cd7b96813420e208e499e450e88fbc86d15b9570048"
+    "sha256": "1bd1e232e8b2494967e98ecd629f8016946783aa070a2508c4f33cd0d527fb3f"
   },
   "internal/collect/collect.go": {
     "mode": "100644",
@@ -329,11 +329,11 @@
   },
   "internal/collect/ingest_cli.go": {
     "mode": "100644",
-    "sha256": "aa3dbd664b48e47c2ddf09376eee6e88965422f7646ff3eb9c954573a49aa1c1"
+    "sha256": "57de31833deee58ef436edb5e66bfa0387bc3b764c81dfc987c973368df0f4a0"
   },
   "internal/collect/ingest_cli_test.go": {
     "mode": "100644",
-    "sha256": "9dfdd949e13e661f7c910d614ed9c9290fc3d4bc75bc1c2b7efcc9f74d0663e6"
+    "sha256": "8c8da91cca10099f237af6529dc9ba25d5f6b6463b38db93b4e987b2bd439634"
   },
   "internal/collect/interactive.go": {
     "mode": "100644",
@@ -361,11 +361,11 @@
   },
   "internal/collect/k8s_manifest.go": {
     "mode": "100644",
-    "sha256": "49765ac27cb3fa71170b18695fbfa2d713a9d682a18616649dcb4a7787f51edc"
+    "sha256": "c842e90d30af84a83cb8b65bfcc5f8a9354e8ad0866a56946f3d03234b0ac866"
   },
   "internal/collect/k8s_manifest_test.go": {
     "mode": "100644",
-    "sha256": "e89e4264724156da97e051e56fd1549f1cdb03826f5eb817eeb6c0f1e77e97b7"
+    "sha256": "ff6f322a4545890da8d195cbb36f567bc855657d193ebebeabf54e2d107022f9"
   },
   "internal/collect/k8s_sync_targets.go": {
     "mode": "100644",

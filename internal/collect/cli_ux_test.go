@@ -757,3 +757,22 @@ func TestPrivacyCheckInitAndExplain(t *testing.T) {
 		})
 	}
 }
+
+func TestPushExplicitManifestInvalidArgsExitCode(t *testing.T) {
+	repoDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(repoDir, "README.md"), []byte("# docs\n"), 0o600); err != nil {
+		t.Fatalf("write README: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(repoDir, "subdir"), 0o755); err != nil {
+		t.Fatalf("mkdir subdir: %v", err)
+	}
+	for _, bad := range []string{"missing.lock", "README.md", "subdir"} {
+		var out, errOut bytes.Buffer
+		c := PushMain(context.Background(), []string{
+			"--name", "app", "--repo", repoDir, "--manifest", bad, "--review",
+		}, &out, &errOut, testEnvMap(nil))
+		if c != ExitInvalidArgs {
+			t.Fatalf("--manifest %s exit=%d want %d (stderr=%q)", bad, c, ExitInvalidArgs, errOut.String())
+		}
+	}
+}

@@ -243,7 +243,9 @@ EOF
     echo '{"items":[{"metadata":{"name":"dr-worker","namespace":"prod-app","uid":"dep-dr"},"spec":{"replicas":0,"template":{"spec":{"containers":[{"name":"dr","image":"%s/org/app@%s"}]}}}}]}'
     ;;
   *"get statefulsets"*) echo '{"items":[]}' ;;
-  *"get jobs"*) echo '{"items":[]}' ;;
+  *"get jobs"*)
+    echo '{"items":[{"metadata":{"name":"active-single-1","namespace":"prod","ownerReferences":[{"kind":"CronJob","name":"active-single","controller":true}]}}]}'
+    ;;
   *"get node n-amd"*) echo '{"status":{"nodeInfo":{"operatingSystem":"linux","architecture":"amd64"}}}' ;;
   *"get nodes"*) echo '{"items":[{"status":{"conditions":[{"type":"Ready","status":"True"}],"nodeInfo":{"operatingSystem":"linux","architecture":"amd64"}}}]}' ;;
   *) echo '{"items":[]}' ;;
@@ -369,8 +371,8 @@ targets:
 		"sync", "--manifest", failPath, "--cluster-id", "c-prod", "--concurrency", "4", "--ci",
 		"--url", inboundSrv.URL, "--ca", caFile,
 	}, &out, &errOut, env)
-	if code == ExitSuccess {
-		t.Fatalf("expected non-zero exit when 2 of 6 targets fail (stdout=%q stderr=%q)", out.String(), errOut.String())
+	if code != ExitAuthzFailure {
+		t.Fatalf("expected fatal exit %d (authz_failed) to take precedence over workload_unavailable when targets fail with 403 + missing, got %d (stdout=%q stderr=%q)", ExitAuthzFailure, code, out.String(), errOut.String())
 	}
 	mu.Lock()
 	gotUploads := len(ingests)
@@ -380,5 +382,224 @@ targets:
 	}
 	if !strings.Contains(out.String(), "synced 4 target(s)") || !strings.Contains(out.String(), "2 failed") {
 		t.Fatalf("expected 4 synced and 2 failed in summary, got %q", out.String())
+	}
+}
+
+func TestK8sSyncManifest_MultiArchIndexRunningPrecedenceAndReceiptRedaction(t *testing.T) {
+	prevSleeps := ingestRetrySleeps
+	ingestRetrySleeps = []time.Duration{time.Millisecond}
+	defer func() { ingestRetrySleeps = prevSleeps }()
+
+	// Build a multi-arch OCI Index (amd64 + arm64/v8) and a single-arch amd64 manifest.
+	const regHost = "reg.multiarch.test"
+	layerBytes, layerDig := makeOCIGzipLayer(t, map[string]string{
+		"etc/os-release":       "ID=alpine\nVERSION_ID=3.22.1\n",
+		"lib/apk/db/installed": "P:openssl\nV:3.5.4-r0\no:openssl\n\n",
+	})
+	cfgAMD64 := []byte(`{"os":"linux","architecture":"amd64"}`)
+	cfgARM64V8 := []byte(`{"os":"linux","architecture":"arm64","variant":"v8"}`)
+	cfgAMD64Dig := sha256Hex(cfgAMD64)
+	cfgARM64Dig := sha256Hex(cfgARM64V8)
+
+	manAMD, _ := json.Marshal(map[string]any{
+		"schemaVersion": 2,
+		"mediaType":     "application/vnd.oci.image.manifest.v1+json",
+		"config":        map[string]any{"mediaType": "application/vnd.oci.image.config.v1+json", "digest": cfgAMD64Dig, "size": len(cfgAMD64)},
+		"layers":        []map[string]any{{"mediaType": "application/vnd.oci.image.layer.v1.tar+gzip", "digest": layerDig, "size": len(layerBytes)}},
+	})
+	manARM, _ := json.Marshal(map[string]any{
+		"schemaVersion": 2,
+		"mediaType":     "application/vnd.oci.image.manifest.v1+json",
+		"config":        map[string]any{"mediaType": "application/vnd.oci.image.config.v1+json", "digest": cfgARM64Dig, "size": len(cfgARM64V8)},
+		"layers":        []map[string]any{{"mediaType": "application/vnd.oci.image.layer.v1.tar+gzip", "digest": layerDig, "size": len(layerBytes)}},
+	})
+	manAMDDig := sha256Hex(manAMD)
+	manARMDig := sha256Hex(manARM)
+
+	idxBytes, _ := json.Marshal(map[string]any{
+		"schemaVersion": 2,
+		"mediaType":     "application/vnd.oci.image.index.v1+json",
+		"manifests": []map[string]any{
+			{"mediaType": "application/vnd.oci.image.manifest.v1+json", "digest": manAMDDig, "size": len(manAMD), "platform": map[string]string{"os": "linux", "architecture": "amd64"}},
+			{"mediaType": "application/vnd.oci.image.manifest.v1+json", "digest": manARMDig, "size": len(manARM), "platform": map[string]string{"os": "linux", "architecture": "arm64", "variant": "v8"}},
+		},
+	})
+	idxDig := sha256Hex(idxBytes)
+
+	regHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v2/org/multi/manifests/" + idxDig:
+			w.Header().Set("Content-Type", "application/vnd.oci.image.index.v1+json")
+			_, _ = w.Write(idxBytes)
+		case "/v2/org/multi/manifests/" + manAMDDig, "/v2/org/single/manifests/" + manAMDDig:
+			w.Header().Set("Content-Type", "application/vnd.oci.image.manifest.v1+json")
+			_, _ = w.Write(manAMD)
+		case "/v2/org/multi/manifests/" + manARMDig:
+			w.Header().Set("Content-Type", "application/vnd.oci.image.manifest.v1+json")
+			_, _ = w.Write(manARM)
+		case "/v2/org/multi/blobs/" + cfgAMD64Dig, "/v2/org/single/blobs/" + cfgAMD64Dig:
+			_, _ = w.Write(cfgAMD64)
+		case "/v2/org/multi/blobs/" + cfgARM64Dig:
+			_, _ = w.Write(cfgARM64V8)
+		case "/v2/org/multi/blobs/" + layerDig, "/v2/org/single/blobs/" + layerDig:
+			_, _ = w.Write(layerBytes)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	prevOpts := containerOpts
+	t.Cleanup(func() { containerOpts = prevOpts })
+	containerOpts = container.Options{
+		DockerConfigDir:         t.TempDir(),
+		DisableCloudCLIFallback: true,
+		HTTPClient: &http.Client{
+			Transport: &testHostRouter{hosts: map[string]http.Handler{regHost: regHandler}},
+		},
+	}
+
+	var (
+		mu      sync.Mutex
+		ingests []ingestBody
+	)
+	inboundSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		var body ingestBody
+		_ = json.Unmarshal(b, &body)
+		mu.Lock()
+		ingests = append(ingests, body)
+		mu.Unlock()
+		w.Header().Set("X-PK-Ingest-Status", "accepted")
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(inboundSrv.Close)
+	caFile := writeTestServerCA(t, inboundSrv)
+	env := testEnvMap(map[string]string{"PATKP_API_KEY": testIngestAPIKey(0x52)})
+
+	// Mixed-arch cluster (amd64 + arm64):
+	// 1. cronjob/multi-idle: inactive multi-arch OCI Index -> must expand to linux-amd64 + linux-arm64 (canonicalized, no -v8!).
+	// 2. cronjob/active-single: running on amd64 with single-arch image -> must keep running evidence ONCE without configured_digest duplicate!
+	prevK8s := k8sOpts
+	t.Cleanup(func() { k8sOpts = prevK8s })
+	k8sOpts = k8s.Options{KubectlBin: writeTestKubectl(t, fmt.Sprintf(`
+case "$*" in
+  *"get pods"*"status.phase!=Running"*) echo '{"items":[]}' ;;
+  *"get pods"*)
+    cat <<'EOF'
+{"items":[
+  {"metadata":{"name":"active-job-1","namespace":"prod","ownerReferences":[{"kind":"Job","name":"active-single-1","controller":true}]},
+   "spec":{"nodeName":"n-amd"},"status":{"phase":"Running","conditions":[{"type":"Ready","status":"True"}],
+     "containerStatuses":[{"name":"job","imageID":"containerd://%s/org/single@%s","ready":true}]}}
+]}
+EOF
+    ;;
+  *"get job"*"active-single-1"*)
+    echo '{"metadata":{"name":"active-single-1","namespace":"prod","ownerReferences":[{"kind":"CronJob","name":"active-single","controller":true}]}}'
+    ;;
+  *"get cronjobs"*)
+    cat <<'EOF'
+{"items":[
+  {"metadata":{"name":"multi-idle","namespace":"prod","uid":"cj-multi"},"spec":{"jobTemplate":{"spec":{"template":{"spec":{"containers":[{"name":"worker","image":"%s/org/multi@%s"}]}}}}}},
+  {"metadata":{"name":"active-single","namespace":"prod","uid":"cj-act"},"spec":{"jobTemplate":{"spec":{"template":{"spec":{"containers":[{"name":"job","image":"%s/org/single@%s"}]}}}}}}
+]}
+EOF
+    ;;
+  *"get jobs"*)
+    echo '{"items":[{"metadata":{"name":"active-single-1","namespace":"prod","ownerReferences":[{"kind":"CronJob","name":"active-single","controller":true}]}}]}'
+    ;;
+  *"get node n-amd"*) echo '{"status":{"nodeInfo":{"operatingSystem":"linux","architecture":"amd64"}}}' ;;
+  *"get nodes"*) echo '{"items":[{"status":{"conditions":[{"type":"Ready","status":"True"}],"nodeInfo":{"operatingSystem":"linux","architecture":"amd64"}}},{"status":{"conditions":[{"type":"Ready","status":"True"}],"nodeInfo":{"operatingSystem":"linux","architecture":"arm64"}}}]}' ;;
+  *) echo '{"items":[]}' ;;
+esac
+`, regHost, manAMDDig, regHost, idxDig, regHost, manAMDDig))}
+
+	workDir := t.TempDir()
+	mPath := filepath.Join(workDir, "multi.yaml")
+	mYAML := `
+version: 1
+targets:
+  - namespace: prod
+    workload: cronjob/multi-idle
+    container: worker
+  - namespace: prod
+    workload: cronjob/active-single
+    container: job
+`
+	if err := os.WriteFile(mPath, []byte(mYAML), 0o600); err != nil {
+		t.Fatalf("write manifest: %v", err)
+	}
+
+	var out, errOut bytes.Buffer
+	code := K8sMain(context.Background(), []string{
+		"sync", "--manifest", mPath, "--cluster-id", "c-mix", "--ci",
+		"--url", inboundSrv.URL, "--ca", caFile,
+	}, &out, &errOut, env)
+	if code != ExitSuccess {
+		t.Fatalf("multi-arch + running precedence batch failed: code=%d stdout=%q stderr=%q", code, out.String(), errOut.String())
+	}
+	mu.Lock()
+	gotIngests := append([]ingestBody(nil), ingests...)
+	mu.Unlock()
+	if len(gotIngests) != 3 {
+		t.Fatalf("expected exactly 3 uploads (multi-idle amd64+arm64 + active-single running once), got %d: %+v", len(gotIngests), gotIngests)
+	}
+	byKey := map[string]string{}
+	for _, ing := range gotIngests {
+		if _, dup := byKey[ing.ExternalKey]; dup {
+			t.Fatalf("duplicate upload to same external_key %s", ing.ExternalKey)
+		}
+		byKey[ing.ExternalKey] = ing.EvidenceLevel
+	}
+	if byKey["k8s/v1/c-mix/prod/cronjob/multi-idle/worker/linux-amd64"] != "configured_digest" ||
+		byKey["k8s/v1/c-mix/prod/cronjob/multi-idle/worker/linux-arm64"] != "configured_digest" ||
+		byKey["k8s/v1/c-mix/prod/cronjob/active-single/job/linux-amd64"] != "running" {
+		t.Fatalf("unexpected evidence levels / canonical keys: %v", byKey)
+	}
+
+	// F2 regression: --strict-held without --ci must redact private package names from both
+	// TargetReceipt.ErrorMessage and top-level Receipt.ErrorMessage.
+	privRepo := filepath.Join(workDir, "priv-repo")
+	if err := os.MkdirAll(privRepo, 0o755); err != nil {
+		t.Fatalf("mkdir priv-repo: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(privRepo, ".patkp.json"), []byte(`{"private_patterns":["github.com/secret-org/*"]}`), 0o600); err != nil {
+		t.Fatalf("write .patkp.json: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(privRepo, "go.mod"), []byte("module example.com/app\n\ngo 1.24.0\n\nrequire (\n\tgithub.com/secret-org/crown-jewel v1.0.0\n\tgolang.org/x/text v0.21.0\n)\n"), 0o600); err != nil {
+		t.Fatalf("write go.mod: %v", err)
+	}
+	privManifest := filepath.Join(workDir, "priv.yaml")
+	if err := os.WriteFile(privManifest, []byte(`
+version: 1
+sources:
+  - id: priv
+    repo: ./priv-repo
+targets:
+  - namespace: prod
+    workload: cronjob/active-single
+    container: job
+    source: priv
+`), 0o600); err != nil {
+		t.Fatalf("write priv manifest: %v", err)
+	}
+	privReceipt := filepath.Join(workDir, "priv-receipt.json")
+	out.Reset()
+	errOut.Reset()
+	code = K8sMain(context.Background(), []string{
+		"sync", "--manifest", privManifest, "--cluster-id", "c-mix", "--strict-held",
+		"--output", "json", "--receipt", privReceipt,
+		"--url", inboundSrv.URL, "--ca", caFile,
+	}, &out, &errOut, env)
+	if code != ExitPrivacyViolation {
+		t.Fatalf("expected exit %d for --strict-held violation, got %d (stderr=%q)", ExitPrivacyViolation, code, errOut.String())
+	}
+	rawPrivRec, err := os.ReadFile(privReceipt)
+	if err != nil {
+		t.Fatalf("read priv receipt: %v", err)
+	}
+	if strings.Contains(string(rawPrivRec), "crown-jewel") || strings.Contains(string(rawPrivRec), "secret-org") {
+		t.Fatalf("batch receipt leaked private package name without --ci: %s", string(rawPrivRec))
+	}
+	if strings.Contains(out.String(), "crown-jewel") || strings.Contains(out.String(), "secret-org") {
+		t.Fatalf("batch --output json leaked private package name without --ci: %s", out.String())
 	}
 }

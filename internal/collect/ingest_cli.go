@@ -845,7 +845,7 @@ func resolveExplicitManifests(absRoot string, manifests []string, ciMode bool) (
 	for _, raw := range manifests {
 		rel, err := normalizeManifestRelPath(raw)
 		if err != nil {
-			return discoveredRepo{}, &lockfileScanError{category: err.Error(), detail: err}
+			return discoveredRepo{}, &lockfileScanError{category: err.Error(), detail: &taggedError{msg: err.Error(), tag: errInvalidArgs}}
 		}
 		absFile := filepath.Join(absRoot, filepath.FromSlash(rel))
 		if _, lerr := os.Lstat(absFile); lerr != nil {
@@ -853,18 +853,22 @@ func resolveExplicitManifests(absRoot string, manifests []string, ciMode bool) (
 			if !ciMode {
 				msg = fmt.Sprintf("--manifest ./%s not found inside --repo; nothing sent", rel)
 			}
-			return discoveredRepo{}, &lockfileScanError{category: msg, detail: errors.New(msg)}
+			tag := errInvalidArgs
+			if !os.IsNotExist(lerr) {
+				tag = errIncompleteDiscovery
+			}
+			return discoveredRepo{}, &lockfileScanError{category: msg, detail: &taggedError{msg: msg, tag: tag}}
 		}
 		if cerr := checkPathWithinOrEqualRoot(absRoot, absFile); cerr != nil {
 			if errors.Is(cerr, errRepoEscape) {
 				msg := "--manifest symlink escapes repository root; nothing sent"
-				return discoveredRepo{}, &lockfileScanError{category: msg, detail: errors.New(msg)}
+				return discoveredRepo{}, &lockfileScanError{category: msg, detail: &taggedError{msg: msg, tag: errInvalidArgs}}
 			}
 			msg := "--manifest path unreadable; nothing sent"
 			if !ciMode {
 				msg = fmt.Sprintf("--manifest ./%s is unreadable; nothing sent", rel)
 			}
-			return discoveredRepo{}, &lockfileScanError{category: msg, detail: errors.New(msg)}
+			return discoveredRepo{}, &lockfileScanError{category: msg, detail: &taggedError{msg: msg, tag: errIncompleteDiscovery}}
 		}
 		info, serr := os.Stat(absFile)
 		if serr != nil {
@@ -872,7 +876,7 @@ func resolveExplicitManifests(absRoot string, manifests []string, ciMode bool) (
 			if !ciMode {
 				msg = fmt.Sprintf("--manifest ./%s is unreadable; nothing sent", rel)
 			}
-			return discoveredRepo{}, &lockfileScanError{category: msg, detail: errors.New(msg)}
+			return discoveredRepo{}, &lockfileScanError{category: msg, detail: &taggedError{msg: msg, tag: errIncompleteDiscovery}}
 		}
 		var t *discoveredTarget
 		if info.IsDir() {
@@ -887,12 +891,12 @@ func resolveExplicitManifests(absRoot string, manifests []string, ciMode bool) (
 				if !ciMode {
 					msg = fmt.Sprintf("--manifest ./%s is a directory (expected a manifest file); nothing sent", rel)
 				}
-				return discoveredRepo{}, &lockfileScanError{category: msg, detail: errors.New(msg)}
+				return discoveredRepo{}, &lockfileScanError{category: msg, detail: &taggedError{msg: msg, tag: errInvalidArgs}}
 			}
 		} else {
 			if !info.Mode().IsRegular() {
 				msg := "--manifest path must be a regular file; nothing sent"
-				return discoveredRepo{}, &lockfileScanError{category: msg, detail: errors.New(msg)}
+				return discoveredRepo{}, &lockfileScanError{category: msg, detail: &taggedError{msg: msg, tag: errInvalidArgs}}
 			}
 			t = classifyManifestCandidate(absRoot, rel)
 			if t == nil && strings.HasSuffix(strings.ToLower(filepath.Base(rel)), ".json") && isSBOMJSONFile(absFile) {
@@ -910,14 +914,14 @@ func resolveExplicitManifests(absRoot string, manifests []string, ciMode bool) (
 			if !ciMode {
 				msg = fmt.Sprintf("--manifest ./%s is not a supported manifest, lockfile, or SBOM; nothing sent", rel)
 			}
-			return discoveredRepo{}, &lockfileScanError{category: msg, detail: errors.New(msg)}
+			return discoveredRepo{}, &lockfileScanError{category: msg, detail: &taggedError{msg: msg, tag: errInvalidArgs}}
 		}
 		if !t.Scannable {
 			msg := "--manifest target is not directly scannable; nothing sent"
 			if t.Note != "" {
 				msg = fmt.Sprintf("--manifest target is not directly scannable: %s — nothing sent", t.Note)
 			}
-			return discoveredRepo{}, &lockfileScanError{category: msg, detail: errors.New(msg)}
+			return discoveredRepo{}, &lockfileScanError{category: msg, detail: &taggedError{msg: msg, tag: errInvalidArgs}}
 		}
 		key := t.RelDir + "|" + t.Stack
 		if t.Stack == "sbom" {

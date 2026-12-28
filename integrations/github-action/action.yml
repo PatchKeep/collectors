@@ -123,7 +123,7 @@ runs:
           exit 2
         fi
         DL_ORIGIN="${INPUT_DL_ORIGIN%/}"
-        if ! [[ "$DL_ORIGIN" =~ ^https://[^[:space:]/]+$ ]]; then
+        if ! [[ "$DL_ORIGIN" =~ ^https://[^[:space:]/@?#]+$ ]]; then
           echo "::error::Invalid dl-origin (expected https://host with no path or query)" >&2
           exit 2
         fi
@@ -278,7 +278,9 @@ runs:
           set -f
           read -r -a extra_tokens <<< "$INPUT_EXTRA_ARGS"
           set +f
-          args+=("${extra_tokens[@]}")
+          if [[ "${#extra_tokens[@]}" -gt 0 ]]; then
+            args+=("${extra_tokens[@]}")
+          fi
         fi
 
         set +e

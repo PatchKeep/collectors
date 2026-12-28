@@ -1590,8 +1590,8 @@ func TestNonGitDiscoveryDepthFlagsAndDiagnostics(t *testing.T) {
 	_ = os.Symlink(outsideGoMod, filepath.Join(symRepo, "go.mod"))
 	out.Reset()
 	errOut.Reset()
-	if c := PushMain(context.Background(), []string{"--name", "prod/demo", "--repo", symRepo, "--manifest", "go.mod", "--ci"}, &out, &errOut, testEnvMap(map[string]string{"PATKP_API_KEY": apiKey})); c != 1 {
-		t.Fatalf("--manifest symlink escape must exit 1, got %d (stderr=%q)", c, errOut.String())
+	if c := PushMain(context.Background(), []string{"--name", "prod/demo", "--repo", symRepo, "--manifest", "go.mod", "--ci"}, &out, &errOut, testEnvMap(map[string]string{"PATKP_API_KEY": apiKey})); c != ExitInvalidArgs {
+		t.Fatalf("--manifest symlink escape must exit %d, got %d (stderr=%q)", ExitInvalidArgs, c, errOut.String())
 	}
 	if strings.Contains(errOut.String(), outsideDir) {
 		t.Fatalf("--manifest symlink escape leaked host path: %q", errOut.String())
