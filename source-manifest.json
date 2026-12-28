@@ -17,11 +17,11 @@
   },
   "cmd/patkp/main.go": {
     "mode": "100644",
-    "sha256": "2b07e61299f1a4acf3fc8e7d40e167cc482ae099a4d49cadda9a1d40484ed812"
+    "sha256": "f97351b3c63fa60e876304a9cda34aefe4fe0e7d684f6edd2f22d510df05f460"
   },
   "cmd/patkp/main_test.go": {
     "mode": "100644",
-    "sha256": "a0449bd59241bc85947666d77f45e0d78db703d2e1eb9726c4f7de67f013a973"
+    "sha256": "ba2b66b42859aeea2ec43469b100325d84da29ea1b27520d2d8431f3e57fcac9"
   },
   "collector-rust/.gitignore": {
     "mode": "100644",
@@ -199,6 +199,26 @@
     "mode": "100644",
     "sha256": "cea282c34d6157034eb54089ccc62a6e3add80eabdc129e9ace7926ba3f7fdf1"
   },
+  "integrations/github-action/README.md": {
+    "mode": "100644",
+    "sha256": "42a4c894b994d0033c137988fcc36aa7bfe51d2b1d515966978a354f7e1701b0"
+  },
+  "integrations/github-action/action.yml": {
+    "mode": "100644",
+    "sha256": "7a49ea7d8775f57192855d14cde70ece12c1ea51e3dccfb6b37ae043e7255e6f"
+  },
+  "integrations/homebrew/patkp.rb.tmpl": {
+    "mode": "100644",
+    "sha256": "25291b7f057503a8f93e47a08d0f581e701b701589f303f0fb2f2a243e72b1ea"
+  },
+  "integrations/oci/Containerfile": {
+    "mode": "100644",
+    "sha256": "0b0cba1e52623545f38b364ea7c2edc2062ca0f265a92192fcb7b5b7ca4a8f09"
+  },
+  "internal/collect/cli_ux_test.go": {
+    "mode": "100644",
+    "sha256": "2de3b13d3db130e410af6cd7b96813420e208e499e450e88fbc86d15b9570048"
+  },
   "internal/collect/collect.go": {
     "mode": "100644",
     "sha256": "7c41803239176b61895a6ecce9c98addf0d36a7834cfcf66ae028149cb8fe301"
@@ -241,7 +261,7 @@
   },
   "internal/collect/discover.go": {
     "mode": "100644",
-    "sha256": "a84d711591588388098ba716b0490701ea1331c03261ff256348607d9d1e0f39"
+    "sha256": "dac4faff957ea12be0538650f4c1acb4705492c7173e722a292aa4d8ca96a309"
   },
   "internal/collect/display.go": {
     "mode": "100644",
@@ -254,6 +274,10 @@
   "internal/collect/distro_test.go": {
     "mode": "100644",
     "sha256": "ee6c4f1e8561e6151d728ba616314163c3b4bd1e9da69c778261422001c2e800"
+  },
+  "internal/collect/doctor.go": {
+    "mode": "100644",
+    "sha256": "b84df0d421294f3772aba14c35891c6ac470bc3b2d3dc95955459fbaecda6808"
   },
   "internal/collect/ecosystems_test.go": {
     "mode": "100644",
@@ -305,11 +329,11 @@
   },
   "internal/collect/ingest_cli.go": {
     "mode": "100644",
-    "sha256": "40467c6b70b6cbce84e4458d3415c43b796ed4c6ad2ccbdb073da34f529459f8"
+    "sha256": "aa3dbd664b48e47c2ddf09376eee6e88965422f7646ff3eb9c954573a49aa1c1"
   },
   "internal/collect/ingest_cli_test.go": {
     "mode": "100644",
-    "sha256": "8ce0bd4f6f967142ebc42d95c9914ea44fffcae310909fa4f9f2878108e95f57"
+    "sha256": "9dfdd949e13e661f7c910d614ed9c9290fc3d4bc75bc1c2b7efcc9f74d0663e6"
   },
   "internal/collect/interactive.go": {
     "mode": "100644",
@@ -321,11 +345,11 @@
   },
   "internal/collect/k8s_evidence_test.go": {
     "mode": "100644",
-    "sha256": "44331e318e7a6e9ab33c8e8b58c10c8b5b4548a93acf43205246c5c5f4d786c0"
+    "sha256": "8636e730e947b421e8eb08371b6faebca7318d8380b97e46c15110d1f4571f6e"
   },
   "internal/collect/k8s_flow.go": {
     "mode": "100644",
-    "sha256": "8e7d1fda81b35cc0efd5e98c5133b9fe837a73da746250a8917195525cd909a6"
+    "sha256": "11da428dee3835052e86bc464a08ec002e8c6bd159a5e37c40e784536bea94ca"
   },
   "internal/collect/k8s_interactive.go": {
     "mode": "100644",
@@ -334,6 +358,14 @@
   "internal/collect/k8s_interactive_test.go": {
     "mode": "100644",
     "sha256": "2853a0bc1155785c1c4e3933d0a698b46b0fb73ee99df03339bbe92d67570872"
+  },
+  "internal/collect/k8s_manifest.go": {
+    "mode": "100644",
+    "sha256": "49765ac27cb3fa71170b18695fbfa2d713a9d682a18616649dcb4a7787f51edc"
+  },
+  "internal/collect/k8s_manifest_test.go": {
+    "mode": "100644",
+    "sha256": "e89e4264724156da97e051e56fd1549f1cdb03826f5eb817eeb6c0f1e77e97b7"
   },
   "internal/collect/k8s_sync_targets.go": {
     "mode": "100644",
@@ -438,6 +470,10 @@
   "internal/collect/python_test.go": {
     "mode": "100644",
     "sha256": "3446ef464ea4d6871c195f0137e8f34611cddaf3f9d9eb0163a830b500adc82c"
+  },
+  "internal/collect/receipt.go": {
+    "mode": "100644",
+    "sha256": "50fbe2a965159ac7f06f8f7348d5d80d7fd888cd9945c93c8e061fca8dd36299"
   },
   "internal/collect/repo_defaults_test.go": {
     "mode": "100644",
