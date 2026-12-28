@@ -2,6 +2,7 @@ package collect
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -1463,7 +1464,7 @@ func sendRun(ctx context.Context, d *display, o options, sp *spool, st State, cf
 		d.Note("Unchanged since the inventory accepted at %s. Freshness updated; check the console for current assessment status.", unchanged)
 	}
 	if cfg.SummaryURL != "" && cfg.SummaryToken != "" {
-		if line := fetchPostUploadSummary(ctx, client, cfg); line != "" {
+		if line := fetchPostUploadSummary(ctx, client, cfg, token); line != "" {
 			d.Note("%s", line)
 		}
 	}
@@ -1501,12 +1502,17 @@ func sendRun(ctx context.Context, d *display, o options, sp *spool, st State, cf
 }
 
 // fetchPostUploadSummary performs an optional best-effort read-only
-// GET /v1/alerts/summary (ADR-0052) using a separate summary token file,
-// strictly preserving write-only POST /v1/reports (SEC-02). Never fails an
-// accepted upload and never prints raw server errors.
-func fetchPostUploadSummary(ctx context.Context, client *http.Client, cfg Config) string {
+// GET /v1/alerts/summary (ADR-0052, schema patchkeep.summary.v1) using a
+// separate summary token file, strictly preserving write-only POST /v1/reports
+// (SEC-02). Never sends reportToken, never fails an accepted upload, and never
+// prints raw server errors.
+func fetchPostUploadSummary(ctx context.Context, client *http.Client, cfg Config, reportToken string) string {
 	tok, err := readToken(cfg.SummaryToken)
 	if err != nil {
+		return ""
+	}
+	// SEC-02: never send the write-capable Report token to the read-only summary endpoint.
+	if reportToken != "" && subtle.ConstantTimeCompare([]byte(tok), []byte(reportToken)) == 1 {
 		return ""
 	}
 	qctx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -1528,18 +1534,58 @@ func fetchPostUploadSummary(ctx context.Context, client *http.Client, cfg Config
 		io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 		return ""
 	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 16<<10))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 128<<10))
 	if err != nil {
 		return ""
 	}
 	var doc struct {
-		UrgentCount int `json:"urgent_count"`
-		OpenCount   int `json:"open_count"`
+		Schema       string `json:"schema"`
+		TotalSources int64  `json:"total_sources"`
+		Truncated    bool   `json:"truncated"`
+		Sources      []struct {
+			SourceID string `json:"source_id"`
+			State    string `json:"state"`
+			Summary  *struct {
+				Urgent    int64 `json:"urgent"`
+				Exploited int64 `json:"exploited"`
+				Malware   int64 `json:"malware"`
+				Open      int64 `json:"open"`
+			} `json:"summary"`
+		} `json:"sources"`
 	}
-	if err := json.Unmarshal(raw, &doc); err != nil {
+	if err := json.Unmarshal(raw, &doc); err != nil || doc.Schema != "patchkeep.summary.v1" {
 		return ""
 	}
-	return fmt.Sprintf("Project alert summary: %d urgent, %d open (matching this upload may take a minute; check the console for updated results).", doc.UrgentCount, doc.OpenCount)
+	// Prefer this source's own counts when present in the summary; fall back to
+	// aggregated project counts across evaluated sources.
+	for _, s := range doc.Sources {
+		if strings.EqualFold(s.SourceID, cfg.Source) {
+			if s.Summary != nil {
+				return fmt.Sprintf("Current source summary (%s): %d urgent, %d open (this upload may still be matching; check the console in a minute for updated results).",
+					s.State, s.Summary.Urgent, s.Summary.Open)
+			}
+			if s.State != "" {
+				return fmt.Sprintf("Current source status: %s (check the console in a minute for updated results).", s.State)
+			}
+		}
+	}
+	var urgent, open int64
+	evaluated := 0
+	for _, s := range doc.Sources {
+		if s.Summary != nil {
+			urgent += s.Summary.Urgent
+			open += s.Summary.Open
+			evaluated++
+		}
+	}
+	if evaluated == 0 {
+		return ""
+	}
+	extra := ""
+	if doc.Truncated {
+		extra = fmt.Sprintf(" across first %d of %d sources", len(doc.Sources), doc.TotalSources)
+	}
+	return fmt.Sprintf("Project alert summary%s: %d urgent, %d open (this upload may still be matching; check the console in a minute for updated results).", extra, urgent, open)
 }
 
 // explain is --explain: what each mode does and never does. It runs

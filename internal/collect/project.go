@@ -120,7 +120,7 @@ type HostRuntime struct {
 	RebootRequired *bool  `json:"reboot_required,omitempty"`
 }
 
-var runningKernelPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]{0,95}$`)
+var runningKernelPattern = regexp.MustCompile(`^[0-9][A-Za-z0-9.+~_-]{0,95}$`)
 
 func validHostRuntime(hr *HostRuntime) bool {
 	if hr == nil {
@@ -1062,6 +1062,7 @@ type document struct {
 	Omitted     *int            `json:"omitted_count"`
 	GoMod       json.RawMessage `json:"go_mod"`
 	MainModules []string        `json:"main_modules"`
+	HostRuntime *HostRuntime    `json:"host_runtime,omitempty"`
 
 	SPDXVersion   string   `json:"spdxVersion"`
 	SPDXID        string   `json:"SPDXID"`
@@ -1268,7 +1269,14 @@ func fromJSON(data []byte, format string) (string, []entry, int, []GoMod, localR
 		if err != nil {
 			return "", nil, 0, nil, localReviewMeta{}, nil, err
 		}
-		return "projection", out, *d.Omitted, mods, localReviewMeta{}, d.MainModules, nil
+		var meta localReviewMeta
+		if d.HostRuntime != nil {
+			if !validHostRuntime(d.HostRuntime) {
+				return "", nil, 0, nil, localReviewMeta{}, nil, ErrMalformed
+			}
+			meta.hostRuntime = d.HostRuntime
+		}
+		return "projection", out, *d.Omitted, mods, meta, d.MainModules, nil
 	}
 	return "", nil, 0, nil, localReviewMeta{}, nil, fmt.Errorf("%w (expected top-level \"omitted_count\" and \"components\" for projection JSON, or \"bomFormat\" / \"spdxVersion\" for CycloneDX / SPDX 2 SBOMs)", ErrMalformed)
 }

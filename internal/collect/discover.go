@@ -1021,10 +1021,26 @@ func mergeProjections(parts []Projection, goMods []GoMod) (Projection, []byte, e
 	notCovSeen := map[Held]bool{}
 	kernelHdrSeen := map[Row]bool{}
 	sameOrgSeen := map[string]bool{}
+	manualRootSeen := map[string]bool{}
 
 	for _, p := range parts {
 		if p.InferredOrigin {
 			out.InferredOrigin = true
+		}
+		if p.HostRuntime != nil && out.HostRuntime == nil {
+			cp := *p.HostRuntime
+			if p.HostRuntime.RebootRequired != nil {
+				rb := *p.HostRuntime.RebootRequired
+				cp.RebootRequired = &rb
+			}
+			out.HostRuntime = &cp
+		}
+		out.HostCandidateUpdates += p.HostCandidateUpdates
+		for _, mr := range p.HostManualRoots {
+			if mr != "" && !manualRootSeen[mr] && len(out.HostManualRoots) < 12 {
+				manualRootSeen[mr] = true
+				out.HostManualRoots = append(out.HostManualRoots, mr)
+			}
 		}
 		out.LiveTargetKind = higherPriorityLiveKind(out.LiveTargetKind, p.LiveTargetKind)
 		for _, pat := range p.SameOrgPatterns {
@@ -1125,13 +1141,15 @@ func mergeProjections(parts []Projection, goMods []GoMod) (Projection, []byte, e
 		comps = append(comps, wireRow{Ecosystem: r.Ecosystem, Name: r.Name, Version: r.Version})
 	}
 	payload := struct {
-		Components   []wireRow `json:"components"`
-		OmittedCount int       `json:"omitted_count"`
-		GoMod        []GoMod   `json:"go_mod,omitempty"`
+		Components   []wireRow    `json:"components"`
+		OmittedCount int          `json:"omitted_count"`
+		GoMod        []GoMod      `json:"go_mod,omitempty"`
+		HostRuntime  *HostRuntime `json:"host_runtime,omitempty"`
 	}{
 		Components:   comps,
 		OmittedCount: out.Omitted,
 		GoMod:        dedupMods,
+		HostRuntime:  out.HostRuntime,
 	}
 	raw, err := json.MarshalIndent(payload, "", "  ")
 	if err != nil {

@@ -217,7 +217,7 @@
   },
   "internal/collect/adr0095_test.go": {
     "mode": "100644",
-    "sha256": "a85c4235236293f93359ff72f6357e08a061df2f8d4231ff98a77e63a80b4b11"
+    "sha256": "707d6550d261af3225fdf1f51f700faef381653ec736d5f7c5e201e9528f8192"
   },
   "internal/collect/cli_ux_test.go": {
     "mode": "100644",
@@ -225,7 +225,7 @@
   },
   "internal/collect/collect.go": {
     "mode": "100644",
-    "sha256": "a446d31d0a521ed63dde0e735e9003e94c6d3f2e5013d64a971c8d82f3e29bd0"
+    "sha256": "9764eaa5cb316b9249c7bf3dec142765e4d1aa889d146c0a15ec0e812864a2be"
   },
   "internal/collect/collect_test.go": {
     "mode": "100644",
@@ -265,7 +265,7 @@
   },
   "internal/collect/discover.go": {
     "mode": "100644",
-    "sha256": "dac4faff957ea12be0538650f4c1acb4705492c7173e722a292aa4d8ca96a309"
+    "sha256": "5146f4c45a0d3340da4d6e96de707ac7d420d0d58c5a3bd5d3d1beb61b5ddca4"
   },
   "internal/collect/display.go": {
     "mode": "100644",
@@ -301,7 +301,7 @@
   },
   "internal/collect/flow.go": {
     "mode": "100644",
-    "sha256": "68391b1e8a097fa388b853f6c5d71e5b0b124790fb5c5c62e4e67f735a3cdac5"
+    "sha256": "aff1ed6730c2b3c2058e80801788cff1beb018c2fae1fdddca054968a790dcba"
   },
   "internal/collect/gofloor.go": {
     "mode": "100644",
@@ -469,7 +469,7 @@
   },
   "internal/collect/project.go": {
     "mode": "100644",
-    "sha256": "3e4fe0bd82f9fadef30705c989e46ab7f839d276c9816797b711db4c1ce3174b"
+    "sha256": "879790760ce668033be9bbe57aabd81edcb2e172ee63cb2047fdeeae41914513"
   },
   "internal/collect/python_test.go": {
     "mode": "100644",
@@ -749,7 +749,7 @@
   },
   "scripts/patchkeep-inventory.sh": {
     "mode": "100755",
-    "sha256": "f1676552cf865bd9be8b869b122d395495afbe613f0a3b1cdd018eb9af147840"
+    "sha256": "00669f72933b9bfadb78f4784161e96e27b9b65417c8e62af54ccb59f56176d8"
   },
   "scripts/test-source.py": {
     "mode": "100644",

@@ -36,7 +36,7 @@ type Config struct {
 	Format       string   `json:"format"`                       // "", cyclonedx, spdx, projection or go-binary
 	Private      []string `json:"private_patterns"`
 	Consent      string   `json:"consent_file"`
-	SummaryURL   string   `json:"summary_url,omitempty"`        // optional Inspect https origin for read-only summary (ADR-0052)
+	SummaryURL   string   `json:"summary_url,omitempty"`        // optional pk-alert https origin for read-only summary (ADR-0052)
 	SummaryToken string   `json:"summary_token_file,omitempty"` // optional separate read-only summary token file (never Report token)
 }
 
@@ -256,7 +256,7 @@ func loadConfig(file string) (Config, error) {
 	}
 	if c.SummaryURL != "" {
 		su, serr := url.Parse(c.SummaryURL)
-		if serr != nil || su.Scheme != "https" || su.Host == "" || su.User != nil || (su.Path != "" && su.Path != "/") || su.RawQuery != "" || su.Fragment != "" {
+		if serr != nil || su.Scheme != "https" || su.Opaque != "" || su.Host == "" || su.User != nil || (su.Path != "" && su.Path != "/") || su.RawQuery != "" || su.Fragment != "" {
 			return c, errConfig
 		}
 		if !filepath.IsAbs(c.SummaryToken) {
@@ -264,6 +264,16 @@ func loadConfig(file string) (Config, error) {
 		}
 		if filepath.Clean(c.SummaryToken) == filepath.Clean(c.Token) {
 			return c, errConfig
+		}
+		if r1, err1 := filepath.EvalSymlinks(c.Token); err1 == nil {
+			if r2, err2 := filepath.EvalSymlinks(c.SummaryToken); err2 == nil && r1 == r2 {
+				return c, errConfig
+			}
+		}
+		if fi1, err1 := os.Stat(c.Token); err1 == nil {
+			if fi2, err2 := os.Stat(c.SummaryToken); err2 == nil && os.SameFile(fi1, fi2) {
+				return c, errConfig
+			}
 		}
 	}
 	return c, nil

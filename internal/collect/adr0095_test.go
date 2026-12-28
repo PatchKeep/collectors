@@ -93,11 +93,33 @@ func TestADR0095HostRuntimeDigestAndReviewHints(t *testing.T) {
 		t.Fatalf("UH7: rowsDigest must differ when running_kernel / reboot_required changes")
 	}
 
-	// Verify invalid host_runtime is rejected by validateReportBody.
-	bad := p1
-	bad.HostRuntime = &HostRuntime{RunningKernel: "bad kernel with spaces!"}
-	if _, err := encode(bad, newRun(), 101, time.Now().UTC().Truncate(time.Second), 0); err == nil {
-		t.Fatalf("expected invalid host_runtime kernel to be rejected")
+	// Verify tilde (~) backport/RC kernel passes parity check and letter-prefixed kernel is rejected.
+	pTilde, err := Project(cdx("6.8.0-45~22.04.1", false), "cyclonedx", Rules{})
+	if err != nil || pTilde.HostRuntime == nil || pTilde.HostRuntime.RunningKernel != "6.8.0-45~22.04.1" {
+		t.Fatalf("expected tilde kernel to project cleanly: err=%v hr=%+v", err, pTilde.HostRuntime)
+	}
+	for _, badKernel := range []string{"bad kernel with spaces!", "v6.8.0-generic"} {
+		bad := p1
+		bad.HostRuntime = &HostRuntime{RunningKernel: badKernel}
+		if _, err := encode(bad, newRun(), 101, time.Now().UTC().Truncate(time.Second), 0); err == nil {
+			t.Fatalf("expected invalid host_runtime kernel %q to be rejected", badKernel)
+		}
+	}
+
+	// Verify mergeProjections + projection JSON round-trip preserves HostRuntime (for --rescan).
+	merged, mergedBytes, err := mergeProjections([]Projection{p1}, nil)
+	if err != nil {
+		t.Fatalf("mergeProjections: %v", err)
+	}
+	if merged.HostRuntime == nil || merged.HostRuntime.RunningKernel != "6.8.0-90-generic" || merged.HostCandidateUpdates != 3 {
+		t.Fatalf("mergeProjections dropped host runtime/hints: %+v", merged)
+	}
+	if strings.Contains(string(mergedBytes), "candidate_updates") || strings.Contains(string(mergedBytes), "manual_roots") {
+		t.Fatalf("local apt hints must not be written into projection JSON: %s", string(mergedBytes))
+	}
+	pRoundTrip, err := Project(mergedBytes, "projection", Rules{})
+	if err != nil || pRoundTrip.HostRuntime == nil || pRoundTrip.HostRuntime.RunningKernel != "6.8.0-90-generic" {
+		t.Fatalf("projection round-trip dropped HostRuntime: err=%v hr=%+v", err, pRoundTrip.HostRuntime)
 	}
 }
 
@@ -154,7 +176,7 @@ func TestADR0095OptionalSummaryTokenIsolation(t *testing.T) {
 		case r.Method == "GET" && r.URL.Path == "/v1/alerts/summary":
 			gotSummaryAuth.Store(r.Header.Get("Authorization"))
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"urgent_count":2,"open_count":9}`))
+			_, _ = w.Write([]byte(`{"schema":"patchkeep.summary.v1","as_of":"2026-12-28T00:00:00Z","feeds_healthy":true,"total_sources":1,"truncated":false,"sources":[{"source_id":"11111111-1111-4111-8111-111111111111","state":"ready","summary":{"urgent":2,"exploited":0,"malware":0,"open":9,"unverified":0,"waiting":0}}]}`))
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -213,7 +235,45 @@ func TestADR0095OptionalSummaryTokenIsolation(t *testing.T) {
 	if got, _ := gotSummaryAuth.Load().(string); got != "Bearer "+summaryTok {
 		t.Fatalf("GET /v1/alerts/summary auth = %q, want summary token", got)
 	}
-	if !strings.Contains(out.String(), "Project alert summary: 2 urgent, 9 open") {
+	if !strings.Contains(out.String(), "Current source summary (ready): 2 urgent, 9 open") {
 		t.Fatalf("expected summary line in output, got:\n%s", out.String())
+	}
+
+	// SEC-02 guard: symlink to report token file must be rejected by loadConfig.
+	symTokPath := filepath.Join(dir, "summary-link.token")
+	if err := os.Symlink(reportTokPath, symTokPath); err == nil {
+		symCfgPath := filepath.Join(dir, "sym.json")
+		symCfg, _ := json.Marshal(Config{
+			Source:       "11111111-1111-4111-8111-111111111111",
+			URL:          srv.URL,
+			CA:           caPath,
+			Token:        reportTokPath,
+			Spool:        filepath.Join(dir, "spool-sym"),
+			Input:        invPath,
+			Consent:      filepath.Join(dir, "consent.json"),
+			SummaryURL:   srv.URL,
+			SummaryToken: symTokPath,
+		})
+		_ = os.WriteFile(symCfgPath, symCfg, 0o600)
+		if _, err := loadConfig(symCfgPath); err == nil {
+			t.Fatalf("SEC-02: loadConfig must reject symlink summary_token_file -> token_file")
+		}
+	}
+
+	// SEC-02 guard: separate file containing identical Report token must never be sent to /v1/alerts/summary.
+	dupTokPath := filepath.Join(dir, "dup.token")
+	_ = os.WriteFile(dupTokPath, []byte(reportTok+"\n"), 0o600)
+	client, err := newClient(caPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dupCfg := Config{
+		Source:       "11111111-1111-4111-8111-111111111111",
+		URL:          srv.URL,
+		SummaryURL:   srv.URL,
+		SummaryToken: dupTokPath,
+	}
+	if line := fetchPostUploadSummary(context.Background(), client, dupCfg, reportTok); line != "" {
+		t.Fatalf("SEC-02: fetchPostUploadSummary must refuse identical report token, got %q", line)
 	}
 }
