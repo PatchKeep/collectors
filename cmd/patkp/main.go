@@ -54,7 +54,8 @@ Usage:
   patkp                                         Start guided pairing, scan, review and schedule
   patkp --source SOURCE_ID                      Rescan a local source or connect a specific source
   patkp k8s sync [FLAGS]                        Sync Kubernetes workloads in CI using PATKP_API_KEY
-  patkp push --name LABEL [FLAGS]               Push a repo, OCI image, or SBOM in CI using PATKP_API_KEY
+  patkp push --name LABEL [FLAGS]               Push a repo, OCI image, Go binary, or SBOM in CI using PATKP_API_KEY
+  patkp timestamp                               Print current UTC Unix timestamp in milliseconds (for --deploy-ts)
   patkp collect --setup FILE [--dir DIR]        Install a downloaded source setup file
   patkp collect --config SOURCE.json --review   Preview what would be sent (nothing leaves this machine)
   patkp collect --config SOURCE.json            Send the reviewed inventory to PatchKeep
@@ -102,6 +103,12 @@ func runWithOutput(args []string, stdout io.Writer) (err error) {
 			}
 			return nil
 		}
+		if args[1] == "help" && len(args) == 3 && args[2] == "timestamp" {
+			if code := collect.TimestampMain([]string{"--help"}, stdout, os.Stderr); code != 0 {
+				return exitStatus(code)
+			}
+			return nil
+		}
 		if strings.HasPrefix(args[1], "-") {
 			return errors.New("unknown flag; run 'patkp --help' for usage")
 		}
@@ -126,6 +133,12 @@ func runWithOutput(args []string, stdout io.Writer) (err error) {
 		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 		defer stop()
 		if code := collect.PushMain(ctx, args[2:], stdout, os.Stderr, collect.OSEnv()); code != 0 {
+			return exitStatus(code)
+		}
+		return nil
+	}
+	if len(args) >= 2 && args[1] == "timestamp" {
+		if code := collect.TimestampMain(args[2:], stdout, os.Stderr); code != 0 {
 			return exitStatus(code)
 		}
 		return nil

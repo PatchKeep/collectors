@@ -329,6 +329,112 @@ func parseDeployTS(raw string) (int64, error) {
 	return 0, errors.New("--deploy-ts must be a positive Unix millisecond integer or RFC3339 timestamp")
 }
 
+func lineColAtOffset(data []byte, offset int64) (int, int) {
+	if offset < 0 {
+		offset = 0
+	}
+	if offset > int64(len(data)) {
+		offset = int64(len(data))
+	}
+	line, col := 1, 1
+	for i := int64(0); i < offset; i++ {
+		if data[i] == '\n' {
+			line++
+			col = 1
+		} else {
+			col++
+		}
+	}
+	return line, col
+}
+
+func sanitizeJSONFieldName(raw string) string {
+	s := strings.TrimSpace(raw)
+	if unq, err := strconv.Unquote(s); err == nil {
+		s = unq
+	} else {
+		s = strings.Trim(s, `"`)
+	}
+	var b strings.Builder
+	count := 0
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f {
+			continue
+		}
+		if count >= 64 {
+			break
+		}
+		b.WriteRune(r)
+		count++
+	}
+	if b.Len() == 0 {
+		return "<unknown>"
+	}
+	return b.String()
+}
+
+func safeJSONValueKind(raw string) string {
+	low := strings.ToLower(strings.TrimSpace(raw))
+	switch {
+	case low == "string", low == "number", low == "array", low == "object", low == "bool", low == "null":
+		return low
+	case strings.HasPrefix(low, "number"):
+		return "number"
+	default:
+		return "unexpected value"
+	}
+}
+
+func decodeRepoPatkpConfig(data []byte) (repoPatkpConfig, error) {
+	var cfg repoPatkpConfig
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 {
+		return cfg, errors.New(".patkp.json: invalid JSON syntax (empty file)")
+	}
+	if bytes.Equal(trimmed, []byte("null")) {
+		return cfg, errors.New(".patkp.json: expected JSON object (got null)")
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&cfg); err != nil {
+		if rawField, ok := strings.CutPrefix(err.Error(), "json: unknown field "); ok {
+			return cfg, fmt.Errorf(".patkp.json: unknown property %q (allowed: private_patterns, env, exposure)", sanitizeJSONFieldName(rawField))
+		}
+		var typeErr *json.UnmarshalTypeError
+		if errors.As(err, &typeErr) {
+			got := safeJSONValueKind(typeErr.Value)
+			switch typeErr.Field {
+			case "":
+				return cfg, fmt.Errorf(".patkp.json: expected JSON object (got %s)", got)
+			case "private_patterns":
+				return cfg, fmt.Errorf(".patkp.json: invalid type for %q (got %s, expected array of strings)", "private_patterns", got)
+			case "env":
+				return cfg, fmt.Errorf(".patkp.json: invalid type for %q (got %s, expected string)", "env", got)
+			case "exposure":
+				return cfg, fmt.Errorf(".patkp.json: invalid type for %q (got %s, expected string)", "exposure", got)
+			default:
+				return cfg, fmt.Errorf(".patkp.json: invalid type for %q (got %s)", sanitizeJSONFieldName(typeErr.Field), got)
+			}
+		}
+		var synErr *json.SyntaxError
+		if errors.As(err, &synErr) {
+			line, col := lineColAtOffset(data, synErr.Offset)
+			return cfg, fmt.Errorf(".patkp.json: invalid JSON syntax (line %d, column %d)", line, col)
+		}
+		if errors.Is(err, io.EOF) {
+			return cfg, errors.New(".patkp.json: invalid JSON syntax (empty file)")
+		}
+		if errors.Is(err, io.ErrUnexpectedEOF) {
+			return cfg, errors.New(".patkp.json: invalid JSON syntax (unexpected end of file)")
+		}
+		return cfg, errors.New(".patkp.json: invalid JSON syntax")
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return cfg, errors.New(".patkp.json: invalid JSON syntax (unexpected trailing data after JSON object)")
+	}
+	return cfg, nil
+}
+
 func loadRepoPatkpConfig(repoDir string) (repoPatkpConfig, error) {
 	if strings.TrimSpace(repoDir) == "" {
 		return repoPatkpConfig{}, nil
@@ -363,9 +469,9 @@ func loadRepoPatkpConfig(repoDir string) (repoPatkpConfig, error) {
 	if err != nil {
 		return repoPatkpConfig{}, errors.New("could not read .patkp.json")
 	}
-	var cfg repoPatkpConfig
-	if err := strictJSON(data, &cfg); err != nil {
-		return repoPatkpConfig{}, errors.New(".patkp.json is malformed")
+	cfg, err := decodeRepoPatkpConfig(data)
+	if err != nil {
+		return repoPatkpConfig{}, err
 	}
 	var normPats []string
 	for _, p := range cfg.PrivatePatterns {
@@ -694,13 +800,197 @@ func checkGoPrivateForIngest(ctx context.Context, repoDir string, privatePattern
 	return fmt.Errorf("go env names private modules not covered by --private / .patkp.json: %s", strings.Join(missing, ", "))
 }
 
+type repoProjectOptions struct {
+	MaxDepth  int
+	Manifests []string
+	Excludes  []string
+}
+
+func normalizeManifestRelPath(raw string) (string, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", errors.New("--manifest requires a non-empty path relative to --repo")
+	}
+	if hasASCIIControlChars(s) {
+		return "", errors.New("--manifest path contains control characters")
+	}
+	if filepath.IsAbs(s) || strings.HasPrefix(s, "/") || strings.HasPrefix(s, `\`) {
+		return "", errors.New("--manifest path must be relative to --repo")
+	}
+	slashed := strings.ReplaceAll(s, `\`, "/")
+	for _, seg := range strings.Split(slashed, "/") {
+		if seg == ".." {
+			return "", errors.New("--manifest path must stay inside --repo (no '..' traversal)")
+		}
+	}
+	clean := filepath.ToSlash(filepath.Clean(slashed))
+	if clean == "." || clean == "" || clean == ".." || strings.HasPrefix(clean, "../") {
+		return "", errors.New("--manifest path must name a file inside --repo")
+	}
+	return clean, nil
+}
+
+func resolveExplicitManifests(absRoot string, manifests []string, ciMode bool) (discoveredRepo, error) {
+	res := discoveredRepo{Root: absRoot}
+	scannableSeen := map[string]int{}
+	for _, raw := range manifests {
+		rel, err := normalizeManifestRelPath(raw)
+		if err != nil {
+			return discoveredRepo{}, &lockfileScanError{category: err.Error(), detail: err}
+		}
+		absFile := filepath.Join(absRoot, filepath.FromSlash(rel))
+		if _, lerr := os.Lstat(absFile); lerr != nil {
+			msg := "--manifest path not found inside --repo; nothing sent"
+			if !ciMode {
+				msg = fmt.Sprintf("--manifest ./%s not found inside --repo; nothing sent", rel)
+			}
+			return discoveredRepo{}, &lockfileScanError{category: msg, detail: errors.New(msg)}
+		}
+		if cerr := checkPathWithinOrEqualRoot(absRoot, absFile); cerr != nil {
+			if errors.Is(cerr, errRepoEscape) {
+				msg := "--manifest symlink escapes repository root; nothing sent"
+				return discoveredRepo{}, &lockfileScanError{category: msg, detail: errors.New(msg)}
+			}
+			msg := "--manifest path unreadable; nothing sent"
+			if !ciMode {
+				msg = fmt.Sprintf("--manifest ./%s is unreadable; nothing sent", rel)
+			}
+			return discoveredRepo{}, &lockfileScanError{category: msg, detail: errors.New(msg)}
+		}
+		info, serr := os.Stat(absFile)
+		if serr != nil {
+			msg := "--manifest path unreadable; nothing sent"
+			if !ciMode {
+				msg = fmt.Sprintf("--manifest ./%s is unreadable; nothing sent", rel)
+			}
+			return discoveredRepo{}, &lockfileScanError{category: msg, detail: errors.New(msg)}
+		}
+		var t *discoveredTarget
+		if info.IsDir() {
+			if rel == ".github/workflows" || strings.HasSuffix(rel, "/.github/workflows") {
+				wfRelDir := "."
+				if strings.HasSuffix(rel, "/.github/workflows") {
+					wfRelDir = strings.TrimSuffix(rel, "/.github/workflows")
+				}
+				t = &discoveredTarget{Stack: "githubactions", Path: absFile, RelDir: wfRelDir, Manifest: ".github/workflows", Scannable: true}
+			} else {
+				msg := "--manifest path must be a regular manifest file, not a directory; nothing sent"
+				if !ciMode {
+					msg = fmt.Sprintf("--manifest ./%s is a directory (expected a manifest file); nothing sent", rel)
+				}
+				return discoveredRepo{}, &lockfileScanError{category: msg, detail: errors.New(msg)}
+			}
+		} else {
+			if !info.Mode().IsRegular() {
+				msg := "--manifest path must be a regular file; nothing sent"
+				return discoveredRepo{}, &lockfileScanError{category: msg, detail: errors.New(msg)}
+			}
+			t = classifyManifestCandidate(absRoot, rel)
+			if t == nil && strings.HasSuffix(strings.ToLower(filepath.Base(rel)), ".json") && isSBOMJSONFile(absFile) {
+				t = &discoveredTarget{
+					Stack:     "sbom",
+					Path:      absFile,
+					RelDir:    filepath.ToSlash(filepath.Dir(rel)),
+					Manifest:  filepath.Base(rel),
+					Scannable: true,
+				}
+			}
+		}
+		if t == nil {
+			msg := "--manifest target is not a supported manifest, lockfile, or SBOM; nothing sent"
+			if !ciMode {
+				msg = fmt.Sprintf("--manifest ./%s is not a supported manifest, lockfile, or SBOM; nothing sent", rel)
+			}
+			return discoveredRepo{}, &lockfileScanError{category: msg, detail: errors.New(msg)}
+		}
+		if !t.Scannable {
+			msg := "--manifest target is not directly scannable; nothing sent"
+			if t.Note != "" {
+				msg = fmt.Sprintf("--manifest target is not directly scannable: %s — nothing sent", t.Note)
+			}
+			return discoveredRepo{}, &lockfileScanError{category: msg, detail: errors.New(msg)}
+		}
+		key := t.RelDir + "|" + t.Stack
+		if t.Stack == "sbom" {
+			key += "|" + t.Manifest
+		}
+		if idx, exists := scannableSeen[key]; exists {
+			if t.Manifest == "go.work" || t.Manifest == "package-lock.json" || t.Manifest == "uv.lock" {
+				res.Scannable[idx] = *t
+			}
+			continue
+		}
+		scannableSeen[key] = len(res.Scannable)
+		res.Scannable = append(res.Scannable, *t)
+	}
+	sortDiscovered(res.Scannable)
+	return res, nil
+}
+
+func formatIncompleteDiscoveryError(disc discoveredRepo, ciMode bool) error {
+	var causes []string
+	if disc.DepthLimitHit {
+		causes = append(causes, fmt.Sprintf("depth limit (%d)", disc.MaxDepth))
+	}
+	if disc.EntryLimitHit {
+		causes = append(causes, fmt.Sprintf("entry limit (%d)", disc.EntryLimit))
+	}
+	if disc.UnreadableDir {
+		causes = append(causes, "unreadable directory")
+	} else if disc.WalkErrors > 0 {
+		causes = append(causes, "unreadable manifest")
+	}
+	if len(causes) == 0 {
+		causes = append(causes, "truncated traversal")
+	}
+
+	modeInfo := "mode: filesystem"
+	if disc.UsedGit {
+		modeInfo = "mode: git"
+	} else if disc.GitReason != "" {
+		modeInfo = fmt.Sprintf("mode: filesystem; git: %s", disc.GitReason)
+	}
+
+	atPart := ""
+	if !ciMode && disc.OffendingPath != "" {
+		atPart = fmt.Sprintf(" at ./%s", disc.OffendingPath)
+	}
+
+	var hint string
+	switch {
+	case disc.DepthLimitHit:
+		hint = "pass --max-depth <N>, --exclude <glob>, or --manifest <path>"
+	case disc.EntryLimitHit:
+		hint = "pass --exclude <glob> or --manifest <path>"
+	default:
+		hint = "fix permissions/missing files, or pass --exclude <glob> or --manifest <path>"
+	}
+
+	msg := fmt.Sprintf(
+		"repository discovery incomplete: %s%s (%s; manifests found: %d); %s — nothing sent",
+		strings.Join(causes, ", "),
+		atPart,
+		modeInfo,
+		len(disc.Scannable),
+		hint,
+	)
+	return &lockfileScanError{
+		category: msg,
+		detail:   errors.New(msg),
+	}
+}
+
 // projectRepoDir discovers and projects every scannable manifest under repoDir
 // using pure-Go offline parsers (zero external commands or shells).
 func projectRepoDir(ctx context.Context, repoDir string, privatePatterns []string, ciMode bool) (Projection, error) {
-	return projectRepoDirChecked(ctx, repoDir, privatePatterns, ciMode, false)
+	return projectRepoDirWithOptions(ctx, repoDir, privatePatterns, ciMode, false, repoProjectOptions{})
 }
 
 func projectRepoDirChecked(ctx context.Context, repoDir string, privatePatterns []string, ciMode, rejectEmptySBOM bool) (Projection, error) {
+	return projectRepoDirWithOptions(ctx, repoDir, privatePatterns, ciMode, rejectEmptySBOM, repoProjectOptions{})
+}
+
+func projectRepoDirWithOptions(ctx context.Context, repoDir string, privatePatterns []string, ciMode, rejectEmptySBOM bool, opts repoProjectOptions) (Projection, error) {
 	info, err := os.Stat(repoDir)
 	if err != nil || !info.IsDir() {
 		return Projection{}, errors.New("--repo path is unreadable or not a directory")
@@ -709,16 +999,25 @@ func projectRepoDirChecked(ctx context.Context, repoDir string, privatePatterns 
 	if err != nil {
 		return Projection{}, errors.New("--repo path is unreadable")
 	}
-	disc, ok := discoverManifestsContext(ctx, absRoot)
-	if !ok {
-		return Projection{}, errors.New("repository discovery cancelled")
-	}
-	// Refuse truncated or error-ridden non-Git walks so a partial
-	// repository snapshot never overwrites a previously complete inventory.
-	if disc.Truncated || disc.WalkErrors > 0 {
-		return Projection{}, &lockfileScanError{
-			category: "repository discovery was incomplete (entry limit, depth limit, or unreadable directory); use a Git worktree or narrower --repo path — nothing sent",
-			detail:   errors.New("repository discovery was incomplete (entry limit, depth limit, or unreadable directory); use a Git worktree or narrower --repo path — nothing sent"),
+	var disc discoveredRepo
+	if len(opts.Manifests) > 0 {
+		disc, err = resolveExplicitManifests(absRoot, opts.Manifests, ciMode)
+		if err != nil {
+			return Projection{}, err
+		}
+	} else {
+		var ok bool
+		disc, ok = discoverManifestsWithOptions(ctx, absRoot, discoverOptions{
+			MaxDepth: opts.MaxDepth,
+			Excludes: opts.Excludes,
+		})
+		if !ok {
+			return Projection{}, errors.New("repository discovery cancelled")
+		}
+		// Refuse truncated or error-ridden walks so a partial
+		// repository snapshot never overwrites a previously complete inventory.
+		if disc.Truncated || disc.WalkErrors > 0 {
+			return Projection{}, formatIncompleteDiscoveryError(disc, ciMode)
 		}
 	}
 	if len(disc.Scannable) == 0 {
@@ -853,6 +1152,54 @@ func projectionHasGolang(p Projection) bool {
 		}
 	}
 	return false
+}
+
+func projectBinaryFile(ctx context.Context, binaryPath, repoDir string, privatePatterns []string, ciMode bool) (Projection, error) {
+	cleanPath := strings.TrimSpace(binaryPath)
+	fi, err := os.Stat(cleanPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return Projection{}, &containerScanError{
+				category: "--binary file not found; nothing sent",
+				detail:   errors.New("--binary file not found"),
+			}
+		}
+		return Projection{}, &containerScanError{
+			category: "--binary file unreadable; nothing sent",
+			detail:   errors.New("--binary file unreadable"),
+		}
+	}
+	if !fi.Mode().IsRegular() {
+		return Projection{}, &containerScanError{
+			category: "--binary path is not a regular file; nothing sent",
+			detail:   errors.New("--binary path is not a regular file"),
+		}
+	}
+	var localSubj map[string]bool
+	if strings.TrimSpace(repoDir) != "" {
+		var lerr error
+		localSubj, lerr = detectLocalWorkspaceSubjectsChecked(repoDir)
+		if lerr != nil {
+			return Projection{}, lerr
+		}
+	}
+	p, err := ProjectBinary(cleanPath, Rules{Private: privatePatterns, LocalSubjects: localSubj})
+	if err != nil {
+		return Projection{}, &containerScanError{
+			category: "--binary file unreadable or contains no Go buildinfo; nothing sent",
+			detail:   err,
+		}
+	}
+	subjDir := strings.TrimSpace(repoDir)
+	if subjDir == "" {
+		subjDir = filepath.Dir(cleanPath)
+	}
+	if projectionHasGolang(p) {
+		if gerr := checkGoPrivateForIngest(ctx, subjDir, privatePatterns, ciMode); gerr != nil {
+			return Projection{}, gerr
+		}
+	}
+	return p, nil
 }
 
 func projectSBOMFile(ctx context.Context, sbomPath, repoDir string, privatePatterns []string, ciMode bool) (Projection, error) {
@@ -1248,7 +1595,7 @@ func describeIngestError(err error, mode ingestErrorMode) string {
 		case "deploy_managed_retired":
 			return "deploy-managed workload was auto-retired (409 deploy_managed_retired): restore in PatchKeep Console (Removed sources -> Restore) or redeploy with a project-scoped targeted sync"
 		case "scope_mismatch":
-			return "coverage scope would drop previously monitored OS or application packages (409 scope_mismatch): pass both --image and --repo/--sbom for combined sources"
+			return "coverage scope would drop previously monitored OS or application packages (409 scope_mismatch): pass both --image and --repo/--sbom/--binary for combined sources"
 		case "targeted_in_progress":
 			return "a targeted deploy upload is currently in progress for this workload (409 targeted_in_progress): target left incomplete and pruning suppressed until it finishes"
 		case "historical_retired":
@@ -1308,6 +1655,16 @@ func renderIngestReview(out io.Writer, label string, hdr ingestBody, p Projectio
 		fmt.Fprintf(out, "  placement:      %s\n", string(b))
 	}
 	fmt.Fprintf(out, "  packages:       %d to send, %d omitted (%d request(s))\n", len(p.Rows), p.Omitted, len(bodies))
+	for _, r := range p.Rows {
+		if r.Ecosystem == "golang" && r.Name == "stdlib" && r.Version == "" {
+			if r.Declared != "" {
+				fmt.Fprintf(out, "  note:           go.mod declares minimum Go %s (not observed runtime); pass --binary <path> for exact Go stdlib & linked modules\n", r.Declared)
+			} else {
+				fmt.Fprintf(out, "  note:           Go stdlib version unknown from go.mod; pass --binary <path> for exact runtime version\n")
+			}
+			break
+		}
+	}
 	if held := heldPackagesForPolicy(p); len(held) > 0 {
 		fmt.Fprintf(out, "  held locally (%d):\n", len(held))
 		for _, h := range held {
@@ -1383,7 +1740,7 @@ func writeK8sHelp(w io.Writer) {
 Usage:
   patkp k8s sync --all-namespaces [--prune-missing] [--ci]
   patkp k8s sync --namespace NS [--prune-missing] [--ci]
-  patkp k8s sync --namespace NS --workload KIND/NAME [--container NAME] [--repo DIR] [--sbom FILE] [--deploy-ts MS|RFC3339] [--ci]
+  patkp k8s sync --namespace NS --workload KIND/NAME [--container NAME] [--repo DIR] [--sbom FILE] [--binary FILE] [--deploy-ts MS|RFC3339] [--ci]
 
 Environment:
   PATKP_API_KEY         Project or source API key (pk_ing_...); fallback: PATCHKEEP_API_KEY
@@ -1405,7 +1762,11 @@ Flags:
   --platform OS/ARCH            Filter or specify target platform (e.g. linux/amd64)
   --cluster-id ID               Stable cluster identifier (defaults to kube-system namespace UID)
   --repo DIR                    Combine application lockfiles from a local repository (--workload only)
+  --max-depth N                 Maximum directory depth for non-Git --repo walk (default 16)
+  --manifest PATH               Explicit manifest path relative to --repo, bypassing full-tree walk (repeatable)
+  --exclude GLOB                Path glob relative to --repo to skip during discovery (repeatable)
   --sbom FILE                   Combine a CycloneDX or SPDX SBOM file (--workload only)
+  --binary FILE                 Combine a compiled Go binary for exact stdlib and linked modules (--workload only)
   --deploy-ts MS|RFC3339        Deploy-start timestamp in Unix ms or RFC3339 (--workload only, or with --allow-fleet-deploy-ts)
   --allow-fleet-deploy-ts       Explicitly allow --deploy-ts on a serialized whole-cluster/namespace fleet sync
   --prune-missing               Prune workloads missing from a complete fleet sync (24h server grace)
@@ -1515,7 +1876,11 @@ func runK8sSync(ctx context.Context, args []string, out, errOut io.Writer, env E
 		platform              string
 		clusterID             string
 		repoDir               string
+		maxDepth              int
+		manifestFlags         list
+		excludeFlags          list
 		sbomFile              string
+		binaryFile            string
 		deployTSRaw           string
 		allowFleetDeployTS    bool
 		pruneMissing          bool
@@ -1548,7 +1913,11 @@ func runK8sSync(ctx context.Context, args []string, out, errOut io.Writer, env E
 	fs.StringVar(&platform, "platform", "", "")
 	fs.StringVar(&clusterID, "cluster-id", "", "")
 	fs.StringVar(&repoDir, "repo", "", "")
+	fs.IntVar(&maxDepth, "max-depth", 0, "")
+	fs.Var(&manifestFlags, "manifest", "")
+	fs.Var(&excludeFlags, "exclude", "")
 	fs.StringVar(&sbomFile, "sbom", "", "")
+	fs.StringVar(&binaryFile, "binary", "", "")
 	fs.StringVar(&deployTSRaw, "deploy-ts", "", "")
 	fs.BoolVar(&allowFleetDeployTS, "allow-fleet-deploy-ts", false, "")
 	fs.BoolVar(&pruneMissing, "prune-missing", false, "")
@@ -1599,6 +1968,16 @@ func runK8sSync(ctx context.Context, args []string, out, errOut io.Writer, env E
 		fmt.Fprintln(errOut, "k8s sync: --include-suspended requires --include-cronjobs")
 		return 2
 	}
+	maxDepthSet := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "max-depth" {
+			maxDepthSet = true
+		}
+	})
+	if maxDepthSet && maxDepth <= 0 {
+		fmt.Fprintln(errOut, "k8s sync: --max-depth must be a positive integer")
+		return 2
+	}
 	if ciMode && !strictHeld {
 		keepLocalHeld = true
 	}
@@ -1613,6 +1992,7 @@ func runK8sSync(ctx context.Context, args []string, out, errOut io.Writer, env E
 		return 2
 	}
 	targeted := strings.TrimSpace(workload) != ""
+	hasDiscoveryOpts := maxDepthSet || len(manifestFlags) > 0 || len(excludeFlags) > 0
 	if targeted {
 		if strings.TrimSpace(namespace) == "" {
 			fmt.Fprintln(errOut, "k8s sync: --workload requires --namespace")
@@ -1624,6 +2004,10 @@ func runK8sSync(ctx context.Context, args []string, out, errOut io.Writer, env E
 		}
 		if includeCronJobs || includeScaledZero || includeSuspended {
 			fmt.Fprintln(errOut, "k8s sync: --include-cronjobs, --include-scaled-zero, and --include-suspended are fleet-only flags")
+			return 2
+		}
+		if hasDiscoveryOpts && strings.TrimSpace(repoDir) == "" {
+			fmt.Fprintln(errOut, "k8s sync: --max-depth, --manifest, and --exclude require --repo")
 			return 2
 		}
 	} else {
@@ -1639,8 +2023,12 @@ func runK8sSync(ctx context.Context, args []string, out, errOut io.Writer, env E
 			fmt.Fprintln(errOut, "k8s sync: --no-resolve-template-tags applies only to targeted --workload syncs")
 			return 2
 		}
-		if strings.TrimSpace(repoDir) != "" || strings.TrimSpace(sbomFile) != "" || containerName != "" {
-			fmt.Fprintln(errOut, "k8s sync: --repo, --sbom, and --container require --workload")
+		if strings.TrimSpace(repoDir) != "" || strings.TrimSpace(sbomFile) != "" || strings.TrimSpace(binaryFile) != "" || containerName != "" {
+			fmt.Fprintln(errOut, "k8s sync: --repo, --sbom, --binary, and --container require --workload")
+			return 2
+		}
+		if hasDiscoveryOpts {
+			fmt.Fprintln(errOut, "k8s sync: --max-depth, --manifest, and --exclude require --repo (with --workload)")
 			return 2
 		}
 		if pruneMissing && strings.TrimSpace(platform) != "" {
@@ -1686,6 +2074,30 @@ func runK8sSync(ctx context.Context, args []string, out, errOut io.Writer, env E
 			fmt.Fprintf(errOut, "k8s sync: %v\n", err)
 			return 2
 		}
+	}
+
+	var normManifests []string
+	for _, m := range manifestFlags {
+		clean, merr := normalizeManifestRelPath(m)
+		if merr != nil {
+			fmt.Fprintf(errOut, "k8s sync: %v\n", merr)
+			return 2
+		}
+		normManifests = append(normManifests, clean)
+	}
+	var normExcludes []string
+	for _, ex := range excludeFlags {
+		clean, xerr := normalizeExcludeGlob(ex)
+		if xerr != nil {
+			fmt.Fprintf(errOut, "k8s sync: %v\n", xerr)
+			return 2
+		}
+		normExcludes = append(normExcludes, clean)
+	}
+	repoOpts := repoProjectOptions{
+		MaxDepth:  maxDepth,
+		Manifests: normManifests,
+		Excludes:  normExcludes,
 	}
 
 	// Validate private patterns and optional .patkp.json.
@@ -1773,23 +2185,23 @@ func runK8sSync(ctx context.Context, args []string, out, errOut io.Writer, env E
 			return 1
 		}
 		// Refuse ambiguous multi-container combined scans without --container (AK10).
-		if (strings.TrimSpace(repoDir) != "" || strings.TrimSpace(sbomFile) != "") && containerName == "" {
+		if (strings.TrimSpace(repoDir) != "" || strings.TrimSpace(sbomFile) != "" || strings.TrimSpace(binaryFile) != "") && containerName == "" {
 			containers := map[string]bool{}
 			for _, t := range selected {
 				containers[t.Container] = true
 			}
 			if len(containers) > 1 {
-				fmt.Fprintf(errOut, "k8s sync: workload has %d containers; specify --container <name> when combining --repo or --sbom\n", len(containers))
+				fmt.Fprintf(errOut, "k8s sync: workload has %d containers; specify --container <name> when combining --repo, --sbom, or --binary\n", len(containers))
 				return 2
 			}
 		}
 	}
 
-	// Project optional --repo and --sbom once for targeted combined sync.
+	// Project optional --repo, --sbom, and --binary once for targeted combined sync.
 	var extraParts []Projection
 	hasAppInput := false
 	if strings.TrimSpace(repoDir) != "" {
-		rp, rerr := projectRepoDirChecked(ctx, repoDir, privatePatterns, ciMode, !review && !allowEmpty)
+		rp, rerr := projectRepoDirWithOptions(ctx, repoDir, privatePatterns, ciMode, !review && !allowEmpty, repoOpts)
 		if rerr != nil {
 			if errors.Is(rerr, errEmpty) {
 				fmt.Fprintln(errOut, "k8s sync: repository SBOM lists no package of a covered ecosystem, as a failed generator's stub would; nothing sent (--allow-empty sends an empty inventory)")
@@ -1819,6 +2231,19 @@ func runK8sSync(ctx context.Context, args []string, out, errOut io.Writer, env E
 			return 2
 		}
 		extraParts = append(extraParts, sp)
+		hasAppInput = true
+	}
+	if strings.TrimSpace(binaryFile) != "" {
+		bp, berr := projectBinaryFile(ctx, binaryFile, repoDir, privatePatterns, ciMode)
+		if berr != nil {
+			fmt.Fprintf(errOut, "k8s sync: %s\n", describeIngestError(berr, ingestErrTargeted))
+			return 1
+		}
+		if !review && bp.Packages == 0 && !allowEmpty {
+			fmt.Fprintln(errOut, "k8s sync: --binary lists no package of a covered ecosystem; nothing sent (--allow-empty sends an empty inventory)")
+			return 2
+		}
+		extraParts = append(extraParts, bp)
 		hasAppInput = true
 	}
 
@@ -2360,7 +2785,11 @@ func PushMain(ctx context.Context, args []string, out, errOut io.Writer, env Env
 		imageRef      string
 		platform      string
 		repoDir       string
+		maxDepth      int
+		manifestFlags list
+		excludeFlags  list
 		sbomFile      string
+		binaryFile    string
 		deployTSRaw   string
 		neutralLabels bool
 		envName       string
@@ -2379,7 +2808,11 @@ func PushMain(ctx context.Context, args []string, out, errOut io.Writer, env Env
 	fs.StringVar(&imageRef, "image", "", "")
 	fs.StringVar(&platform, "platform", "", "")
 	fs.StringVar(&repoDir, "repo", "", "")
+	fs.IntVar(&maxDepth, "max-depth", 0, "")
+	fs.Var(&manifestFlags, "manifest", "")
+	fs.Var(&excludeFlags, "exclude", "")
 	fs.StringVar(&sbomFile, "sbom", "", "")
+	fs.StringVar(&binaryFile, "binary", "", "")
 	fs.StringVar(&deployTSRaw, "deploy-ts", "", "")
 	fs.BoolVar(&neutralLabels, "neutral-labels", false, "")
 	fs.StringVar(&envName, "env", "", "")
@@ -2418,6 +2851,16 @@ func PushMain(ctx context.Context, args []string, out, errOut io.Writer, env Env
 		fmt.Fprintln(errOut, "push: --full requires --review")
 		return 2
 	}
+	maxDepthSet := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "max-depth" {
+			maxDepthSet = true
+		}
+	})
+	if maxDepthSet && maxDepth <= 0 {
+		fmt.Fprintln(errOut, "push: --max-depth must be a positive integer")
+		return 2
+	}
 	if ciMode && !strictHeld {
 		keepLocalHeld = true
 	}
@@ -2425,9 +2868,37 @@ func PushMain(ctx context.Context, args []string, out, errOut io.Writer, env Env
 	hasImage := strings.TrimSpace(imageRef) != ""
 	hasRepo := strings.TrimSpace(repoDir) != ""
 	hasSBOM := strings.TrimSpace(sbomFile) != ""
-	if !hasImage && !hasRepo && !hasSBOM {
-		fmt.Fprintln(errOut, "push: specify at least one of --image, --repo, or --sbom")
+	hasBinary := strings.TrimSpace(binaryFile) != ""
+	if !hasImage && !hasRepo && !hasSBOM && !hasBinary {
+		fmt.Fprintln(errOut, "push: specify at least one of --image, --repo, --sbom, or --binary")
 		return 2
+	}
+	if !hasRepo && (maxDepthSet || len(manifestFlags) > 0 || len(excludeFlags) > 0) {
+		fmt.Fprintln(errOut, "push: --max-depth, --manifest, and --exclude require --repo")
+		return 2
+	}
+	var normManifests []string
+	for _, m := range manifestFlags {
+		clean, merr := normalizeManifestRelPath(m)
+		if merr != nil {
+			fmt.Fprintf(errOut, "push: %v\n", merr)
+			return 2
+		}
+		normManifests = append(normManifests, clean)
+	}
+	var normExcludes []string
+	for _, ex := range excludeFlags {
+		clean, xerr := normalizeExcludeGlob(ex)
+		if xerr != nil {
+			fmt.Fprintf(errOut, "push: %v\n", xerr)
+			return 2
+		}
+		normExcludes = append(normExcludes, clean)
+	}
+	repoOpts := repoProjectOptions{
+		MaxDepth:  maxDepth,
+		Manifests: normManifests,
+		Excludes:  normExcludes,
 	}
 
 	neutralSalt, _ := lookupEnv(env, "PATKP_NEUTRAL_SALT")
@@ -2506,7 +2977,7 @@ func PushMain(ctx context.Context, args []string, out, errOut io.Writer, env Env
 		parts = append(parts, ip)
 	}
 	if hasRepo {
-		rp, rerr := projectRepoDirChecked(ctx, repoDir, privatePatterns, ciMode, !review && !allowEmpty)
+		rp, rerr := projectRepoDirWithOptions(ctx, repoDir, privatePatterns, ciMode, !review && !allowEmpty, repoOpts)
 		if rerr != nil {
 			if errors.Is(rerr, errEmpty) {
 				fmt.Fprintln(errOut, "push: repository SBOM lists no package of a covered ecosystem, as a failed generator's stub would; nothing sent (--allow-empty sends an empty inventory)")
@@ -2533,6 +3004,18 @@ func PushMain(ctx context.Context, args []string, out, errOut io.Writer, env Env
 		}
 		parts = append(parts, sp)
 	}
+	if hasBinary {
+		bp, berr := projectBinaryFile(ctx, binaryFile, repoDir, privatePatterns, ciMode)
+		if berr != nil {
+			fmt.Fprintf(errOut, "push: %s\n", describeIngestError(berr, ingestErrTargeted))
+			return 1
+		}
+		if !review && bp.Packages == 0 && !allowEmpty {
+			fmt.Fprintln(errOut, "push: --binary lists no package of a covered ecosystem; nothing sent (--allow-empty sends an empty inventory)")
+			return 2
+		}
+		parts = append(parts, bp)
+	}
 	merged := mergeIngestProjections(parts...)
 	if !review {
 		if merged.Packages == 0 && !allowEmpty {
@@ -2547,7 +3030,7 @@ func PushMain(ctx context.Context, args []string, out, errOut io.Writer, env Env
 
 	var coverageScope, workloadClass, covers string
 	switch {
-	case hasImage && (hasRepo || hasSBOM):
+	case hasImage && (hasRepo || hasSBOM || hasBinary):
 		coverageScope = "combined"
 		workloadClass = "repo"
 		covers = "image"
@@ -2558,9 +3041,14 @@ func PushMain(ctx context.Context, args []string, out, errOut io.Writer, env Env
 	default:
 		coverageScope = "app_only"
 		workloadClass = "repo"
-		if hasRepo {
+		switch {
+		case hasBinary && !hasRepo && !hasSBOM:
+			covers = "binary"
+		case hasRepo:
 			covers = "requirement"
-		} else {
+		case hasBinary:
+			covers = "binary"
+		default:
 			covers = "other"
 		}
 	}
@@ -2621,10 +3109,10 @@ func PushMain(ctx context.Context, args []string, out, errOut io.Writer, env Env
 }
 
 func writePushHelp(w io.Writer) {
-	fmt.Fprint(w, `patkp push - push a repo, OCI image, or SBOM inventory from CI using PATKP_API_KEY
+	fmt.Fprint(w, `patkp push - push a repo, OCI image, Go binary, or SBOM inventory from CI using PATKP_API_KEY
 
 Usage:
-  patkp push --name LABEL [--image REF] [--platform OS/ARCH] [--repo DIR] [--sbom FILE] [--deploy-ts MS|RFC3339] [--ci]
+  patkp push --name LABEL [--image REF] [--platform OS/ARCH] [--repo DIR] [--sbom FILE] [--binary FILE] [--deploy-ts MS|RFC3339] [--ci]
 
 Environment:
   PATKP_API_KEY         Project or source API key (pk_ing_...); fallback: PATCHKEEP_API_KEY
@@ -2635,7 +3123,11 @@ Flags:
   --image REF             Remote OCI image reference to scan (e.g. ghcr.io/org/app@sha256:...)
   --platform OS/ARCH      Target OCI image platform (e.g. linux/amd64)
   --repo DIR              Local repository directory to scan for lockfiles
+  --max-depth N           Maximum directory depth for non-Git --repo walk (default 16)
+  --manifest PATH         Explicit manifest path relative to --repo, bypassing full-tree walk (repeatable)
+  --exclude GLOB          Path glob relative to --repo to skip during discovery (repeatable)
   --sbom FILE             CycloneDX or SPDX JSON SBOM file
+  --binary FILE           Compiled Go binary (extracts exact Go stdlib version and linked modules)
   --deploy-ts MS|RFC3339  Deploy-start timestamp in Unix ms or RFC3339
   --neutral-labels        Deterministically hash source key and display name client-side
   --env VALUE             Placement environment (production, staging, development, build, other)
@@ -2649,5 +3141,36 @@ Flags:
   --ci                    CI mode: counts-only logs and bounded retries
   --url ORIGIN            Inbound HTTPS origin (default https://inbound.patkp.com)
   --ca FILE               Optional PEM CA bundle for Inbound
+`)
+}
+
+// TimestampMain implements `patkp timestamp`.
+func TimestampMain(args []string, out, errOut io.Writer) int {
+	fs := flag.NewFlagSet("timestamp", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			writeTimestampHelp(out)
+			return 0
+		}
+		fmt.Fprintf(errOut, "timestamp: %v\n", usageError(errors.New("invalid flags; run 'patkp timestamp --help'"), err, args))
+		return 2
+	}
+	if fs.NArg() > 0 {
+		fmt.Fprintln(errOut, "timestamp: unexpected positional arguments; run 'patkp timestamp --help'")
+		return 2
+	}
+	fmt.Fprintf(out, "%d\n", now().UTC().UnixMilli())
+	return 0
+}
+
+func writeTimestampHelp(w io.Writer) {
+	fmt.Fprint(w, `patkp timestamp - print the current UTC Unix timestamp in milliseconds
+
+Usage:
+  patkp timestamp
+
+Prints the current UTC time as Unix milliseconds followed by a newline, suitable
+for passing to --deploy-ts on 'patkp push' and 'patkp k8s sync'.
 `)
 }

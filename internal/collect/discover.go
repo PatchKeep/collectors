@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"io/fs"
 	"math"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -28,12 +30,26 @@ type discoveredTarget struct {
 
 // discoveredRepo summarizes everything found under a root directory.
 type discoveredRepo struct {
-	Root       string
-	UsedGit    bool
-	Truncated  bool
-	WalkErrors int
-	Scannable  []discoveredTarget
-	Other      []discoveredTarget
+	Root          string
+	UsedGit       bool
+	GitReason     string
+	Truncated     bool
+	WalkErrors    int
+	DepthLimitHit bool
+	EntryLimitHit bool
+	UnreadableDir bool
+	MaxDepth      int
+	EntryLimit    int
+	OffendingPath string
+	Scannable     []discoveredTarget
+	Other         []discoveredTarget
+}
+
+const defaultFallbackMaxDepth = 16
+
+type discoverOptions struct {
+	MaxDepth int
+	Excludes []string
 }
 
 // savedTarget records one scanned manifest inside meta.json so Rescan works
@@ -391,7 +407,7 @@ func truncateName(s string) string {
 // --exclude-standard -z` so `.gitignore` is honored without any hardcoded
 // build-folder exclusion lists, while still always excluding `node_modules`
 // so unignored dependencies never clutter the manifest picker.
-// Outside Git it walks up to depth 5 (capped at 20,000 entries) skipping
+// Outside Git it walks up to depth 16 (capped at 20,000 entries) skipping
 // `.git` and `node_modules`.
 func discoverManifests(root string) discoveredRepo {
 	res, _ := discoverManifestsContext(context.Background(), root)
@@ -403,8 +419,81 @@ func discoverManifests(root string) discoveredRepo {
 // second return value is false when ctx was cancelled or timed out before
 // discovery completed.
 func discoverManifestsContext(ctx context.Context, root string) (discoveredRepo, bool) {
+	return discoverManifestsWithOptions(ctx, root, discoverOptions{})
+}
+
+func classifyManifestCandidate(absRoot, rel string) *discoveredTarget {
+	base := filepath.Base(rel)
+	low := strings.ToLower(base)
+	relDir := filepath.ToSlash(filepath.Dir(rel))
+	absDir := absRoot
+	if relDir != "." {
+		absDir = filepath.Join(absRoot, filepath.FromSlash(relDir))
+	}
+	absFile := filepath.Join(absRoot, filepath.FromSlash(rel))
+
+	switch {
+	case base == "package-lock.json" || base == "npm-shrinkwrap.json":
+		return &discoveredTarget{Stack: "npm", Path: absDir, RelDir: relDir, Manifest: base, Scannable: true}
+	case base == "go.work" || base == "go.mod":
+		return &discoveredTarget{Stack: "go-modules", Path: absDir, RelDir: relDir, Manifest: base, Scannable: true}
+	case strings.HasSuffix(low, ".cdx.json") || strings.HasSuffix(low, ".spdx.json"):
+		return &discoveredTarget{Stack: "sbom", Path: absFile, RelDir: relDir, Manifest: base, Scannable: true}
+	case base == "pnpm-lock.yaml":
+		return &discoveredTarget{Stack: "pnpm", Path: absDir, RelDir: relDir, Manifest: base, Note: "pnpm lockfile (run: npx @cyclonedx/cyclonedx-npm --output-file sbom.cdx.json, or use Coding agent)"}
+	case base == "yarn.lock":
+		if isYarnBerry(absFile) {
+			return &discoveredTarget{Stack: "yarn", Path: absDir, RelDir: relDir, Manifest: base, Note: "Yarn Berry v2+ lockfile (run: yarn dlx @cyclonedx/cyclonedx-yarn --output-file sbom.cdx.json, or use Coding agent)"}
+		}
+		return &discoveredTarget{Stack: "yarn", Path: absDir, RelDir: relDir, Manifest: base, Scannable: true}
+	case base == "Cargo.lock":
+		return &discoveredTarget{Stack: "cargo", Path: absDir, RelDir: relDir, Manifest: base, Scannable: true}
+	case base == "uv.lock" || base == "requirements.txt":
+		return &discoveredTarget{Stack: "python", Path: absDir, RelDir: relDir, Manifest: base, Scannable: true}
+	case base == "poetry.lock" || base == "Pipfile.lock":
+		return &discoveredTarget{Stack: "python", Path: absDir, RelDir: relDir, Manifest: base, Note: "Python " + base + " (export CycloneDX SBOM or uv.lock / pinned requirements.txt to scan)"}
+	case base == "Gemfile.lock":
+		return &discoveredTarget{Stack: "gem", Path: absDir, RelDir: relDir, Manifest: base, Scannable: true}
+	case base == "composer.lock":
+		return &discoveredTarget{Stack: "composer", Path: absDir, RelDir: relDir, Manifest: base, Scannable: true}
+	case base == "packages.lock.json":
+		return &discoveredTarget{Stack: "nuget", Path: absDir, RelDir: relDir, Manifest: base, Scannable: true}
+	case base == "gradle.lockfile":
+		return &discoveredTarget{Stack: "gradle", Path: absDir, RelDir: relDir, Manifest: base, Scannable: true}
+	case base == "mix.lock":
+		return &discoveredTarget{Stack: "hex", Path: absDir, RelDir: relDir, Manifest: base, Scannable: true}
+	case base == "pubspec.lock":
+		return &discoveredTarget{Stack: "pub", Path: absDir, RelDir: relDir, Manifest: base, Scannable: true}
+	case (relDir == ".github/workflows" || strings.HasSuffix(relDir, "/.github/workflows")) &&
+		(strings.HasSuffix(low, ".yml") || strings.HasSuffix(low, ".yaml")):
+		wfRelDir := "."
+		if strings.HasSuffix(relDir, "/.github/workflows") {
+			wfRelDir = strings.TrimSuffix(relDir, "/.github/workflows")
+		}
+		// Keep the explicit .github/workflows path so rescans require the
+		// workflow directory to exist; scanGitHubActionsTarget
+		// anchors os.OpenRoot containment at the parent repo root.
+		return &discoveredTarget{Stack: "githubactions", Path: absDir, RelDir: wfRelDir, Manifest: ".github/workflows", Scannable: true}
+	case base == "pom.xml":
+		return &discoveredTarget{Stack: "java", Path: absDir, RelDir: relDir, Manifest: base, Note: "Maven pom.xml (run mvn org.cyclonedx:cyclonedx-maven-plugin:2.9.3:makeAggregateBom, which writes target/bom.json, then rescan)"}
+	case base == "build.gradle" || base == "build.gradle.kts":
+		return &discoveredTarget{Stack: "gradle-build", Path: absDir, RelDir: relDir, Manifest: base, Note: `Gradle build file (add id("org.cyclonedx.bom") version "3.6.1" and run ./gradlew cyclonedxBom, or enable dependencyLocking { lockAllConfigurations() } and run ./gradlew dependencies --write-locks)`}
+	default:
+		return nil
+	}
+}
+
+func discoverManifestsWithOptions(ctx context.Context, root string, opts discoverOptions) (discoveredRepo, bool) {
 	absRoot := absPath(root)
-	res := discoveredRepo{Root: absRoot}
+	maxDepth := opts.MaxDepth
+	if maxDepth <= 0 {
+		maxDepth = defaultFallbackMaxDepth
+	}
+	res := discoveredRepo{
+		Root:       absRoot,
+		MaxDepth:   maxDepth,
+		EntryLimit: maxFallbackWalkEntries,
+	}
 	if absRoot == "" {
 		return res, true
 	}
@@ -417,21 +506,25 @@ func discoverManifestsContext(ctx context.Context, root string) (discoveredRepo,
 	}
 
 	var relFiles []string
-	if files, ok := gitRepoFilesContext(ctx, absRoot); ok {
+	if files, ok, gitReason := gitRepoFilesDetailed(ctx, absRoot); ok {
 		res.UsedGit = true
 		relFiles = files
 	} else {
 		if ctx.Err() != nil {
 			return discoveredRepo{Root: absRoot}, false
 		}
-		var completed, truncated bool
-		var walkErrs int
-		relFiles, completed, truncated, walkErrs = walkFallbackFilesDetailed(ctx, absRoot, 5)
-		if !completed || ctx.Err() != nil {
+		res.GitReason = gitReason
+		walkRes := walkFallbackFilesWithOptions(ctx, absRoot, maxDepth, opts.Excludes)
+		if !walkRes.completed || ctx.Err() != nil {
 			return discoveredRepo{Root: absRoot}, false
 		}
-		res.Truncated = truncated
-		res.WalkErrors = walkErrs
+		relFiles = walkRes.files
+		res.Truncated = walkRes.truncated
+		res.WalkErrors = walkRes.walkErrs
+		res.DepthLimitHit = walkRes.depthLimitHit
+		res.EntryLimitHit = walkRes.entryLimitHit
+		res.UnreadableDir = walkRes.unreadableDir
+		res.OffendingPath = walkRes.offendingPath
 	}
 
 	// Track per-(relDir, stack) so package-lock.json + npm-shrinkwrap.json or
@@ -447,64 +540,11 @@ func discoverManifestsContext(ctx context.Context, root string) (discoveredRepo,
 		if rel == "." || strings.HasPrefix(rel, "..") || hasIgnoredManifestSegment(rel) {
 			continue
 		}
-		base := filepath.Base(rel)
-		low := strings.ToLower(base)
-		relDir := filepath.ToSlash(filepath.Dir(rel))
-		absDir := absRoot
-		if relDir != "." {
-			absDir = filepath.Join(absRoot, filepath.FromSlash(relDir))
+		if len(opts.Excludes) > 0 && isExcludedPath(opts.Excludes, rel) {
+			continue
 		}
 		absFile := filepath.Join(absRoot, filepath.FromSlash(rel))
-
-		var t *discoveredTarget
-		switch {
-		case base == "package-lock.json" || base == "npm-shrinkwrap.json":
-			t = &discoveredTarget{Stack: "npm", Path: absDir, RelDir: relDir, Manifest: base, Scannable: true}
-		case base == "go.work" || base == "go.mod":
-			t = &discoveredTarget{Stack: "go-modules", Path: absDir, RelDir: relDir, Manifest: base, Scannable: true}
-		case strings.HasSuffix(low, ".cdx.json") || strings.HasSuffix(low, ".spdx.json"):
-			t = &discoveredTarget{Stack: "sbom", Path: absFile, RelDir: relDir, Manifest: base, Scannable: true}
-		case base == "pnpm-lock.yaml":
-			t = &discoveredTarget{Stack: "pnpm", Path: absDir, RelDir: relDir, Manifest: base, Note: "pnpm lockfile (run: npx @cyclonedx/cyclonedx-npm --output-file sbom.cdx.json, or use Coding agent)"}
-		case base == "yarn.lock":
-			if isYarnBerry(absFile) {
-				t = &discoveredTarget{Stack: "yarn", Path: absDir, RelDir: relDir, Manifest: base, Note: "Yarn Berry v2+ lockfile (run: yarn dlx @cyclonedx/cyclonedx-yarn --output-file sbom.cdx.json, or use Coding agent)"}
-			} else {
-				t = &discoveredTarget{Stack: "yarn", Path: absDir, RelDir: relDir, Manifest: base, Scannable: true}
-			}
-		case base == "Cargo.lock":
-			t = &discoveredTarget{Stack: "cargo", Path: absDir, RelDir: relDir, Manifest: base, Scannable: true}
-		case base == "uv.lock" || base == "requirements.txt":
-			t = &discoveredTarget{Stack: "python", Path: absDir, RelDir: relDir, Manifest: base, Scannable: true}
-		case base == "poetry.lock" || base == "Pipfile.lock":
-			t = &discoveredTarget{Stack: "python", Path: absDir, RelDir: relDir, Manifest: base, Note: "Python " + base + " (export CycloneDX SBOM or uv.lock / pinned requirements.txt to scan)"}
-		case base == "Gemfile.lock":
-			t = &discoveredTarget{Stack: "gem", Path: absDir, RelDir: relDir, Manifest: base, Scannable: true}
-		case base == "composer.lock":
-			t = &discoveredTarget{Stack: "composer", Path: absDir, RelDir: relDir, Manifest: base, Scannable: true}
-		case base == "packages.lock.json":
-			t = &discoveredTarget{Stack: "nuget", Path: absDir, RelDir: relDir, Manifest: base, Scannable: true}
-		case base == "gradle.lockfile":
-			t = &discoveredTarget{Stack: "gradle", Path: absDir, RelDir: relDir, Manifest: base, Scannable: true}
-		case base == "mix.lock":
-			t = &discoveredTarget{Stack: "hex", Path: absDir, RelDir: relDir, Manifest: base, Scannable: true}
-		case base == "pubspec.lock":
-			t = &discoveredTarget{Stack: "pub", Path: absDir, RelDir: relDir, Manifest: base, Scannable: true}
-		case (relDir == ".github/workflows" || strings.HasSuffix(relDir, "/.github/workflows")) &&
-			(strings.HasSuffix(low, ".yml") || strings.HasSuffix(low, ".yaml")):
-			wfRelDir := "."
-			if strings.HasSuffix(relDir, "/.github/workflows") {
-				wfRelDir = strings.TrimSuffix(relDir, "/.github/workflows")
-			}
-			// Keep the explicit .github/workflows path so rescans require the
-			// workflow directory to exist; scanGitHubActionsTarget
-			// anchors os.OpenRoot containment at the parent repo root.
-			t = &discoveredTarget{Stack: "githubactions", Path: absDir, RelDir: wfRelDir, Manifest: ".github/workflows", Scannable: true}
-		case base == "pom.xml":
-			t = &discoveredTarget{Stack: "java", Path: absDir, RelDir: relDir, Manifest: base, Note: "Maven pom.xml (run mvn org.cyclonedx:cyclonedx-maven-plugin:2.9.3:makeAggregateBom, which writes target/bom.json, then rescan)"}
-		case base == "build.gradle" || base == "build.gradle.kts":
-			t = &discoveredTarget{Stack: "gradle-build", Path: absDir, RelDir: relDir, Manifest: base, Note: `Gradle build file (add id("org.cyclonedx.bom") version "3.6.1" and run ./gradlew cyclonedxBom, or enable dependencyLocking { lockAllConfigurations() } and run ./gradlew dependencies --write-locks)`}
-		}
+		t := classifyManifestCandidate(absRoot, rel)
 		if t == nil {
 			continue
 		}
@@ -517,6 +557,9 @@ func discoverManifestsContext(ctx context.Context, root string) (discoveredRepo,
 		if info, serr := os.Stat(absFile); serr != nil || !info.Mode().IsRegular() {
 			if t.Scannable && serr != nil {
 				res.WalkErrors++
+				if res.OffendingPath == "" {
+					res.OffendingPath = rel
+				}
 			}
 			continue
 		}
@@ -591,6 +634,13 @@ func discoverManifestsContext(ctx context.Context, root string) (discoveredRepo,
 			if ctx.Err() != nil {
 				return discoveredRepo{Root: absRoot}, false
 			}
+			probeRel := relSBOM
+			if pr.relDir != "." {
+				probeRel = pr.relDir + "/" + relSBOM
+			}
+			if len(opts.Excludes) > 0 && isExcludedPath(opts.Excludes, probeRel) {
+				continue
+			}
 			cand := filepath.Join(pr.absDir, filepath.FromSlash(relSBOM))
 			if !isSBOMJSONFile(cand) {
 				continue
@@ -645,23 +695,167 @@ func gitRepoFiles(root string) ([]string, bool) {
 }
 
 func gitRepoFilesContext(ctx context.Context, root string) ([]string, bool) {
-	check := exec.CommandContext(ctx, "git", gitSafeArgs(root, "rev-parse", "--is-inside-work-tree")...)
-	out, err := check.Output()
-	if err != nil || strings.TrimSpace(string(out)) != "true" {
-		return nil, false
+	files, ok, _ := gitRepoFilesDetailed(ctx, root)
+	return files, ok
+}
+
+func classifyGitDiscoveryErr(err error, stderr, step string) string {
+	if errors.Is(err, exec.ErrNotFound) {
+		return "git not installed"
 	}
+	low := strings.ToLower(stderr)
+	switch {
+	case strings.Contains(low, "dubious ownership") || strings.Contains(low, "safe.directory"):
+		return "dubious ownership (configure git safe.directory)"
+	case strings.Contains(low, "not a git repository"):
+		return "not a git repository"
+	case strings.Contains(low, "permission denied"):
+		return "permission denied"
+	case err == nil && step == "rev-parse":
+		return "not inside a git worktree"
+	default:
+		return "git " + step + " failed"
+	}
+}
+
+func gitRepoFilesDetailed(ctx context.Context, root string) ([]string, bool, string) {
+	var checkOut, checkErr bytes.Buffer
+	check := exec.CommandContext(ctx, "git", gitSafeArgs(root, "rev-parse", "--is-inside-work-tree")...)
+	check.Stdout = &checkOut
+	check.Stderr = &checkErr
+	if err := check.Run(); err != nil || strings.TrimSpace(checkOut.String()) != "true" {
+		if ctx.Err() != nil {
+			return nil, false, ""
+		}
+		return nil, false, classifyGitDiscoveryErr(err, checkErr.String(), "rev-parse")
+	}
+	var lsOut, lsErr bytes.Buffer
 	ls := exec.CommandContext(ctx, "git", gitSafeArgs(root, "ls-files", "--cached", "--others", "--exclude-standard", "-z")...)
-	raw, err := ls.Output()
-	if err != nil {
-		return nil, false
+	ls.Stdout = &lsOut
+	ls.Stderr = &lsErr
+	if err := ls.Run(); err != nil {
+		if ctx.Err() != nil {
+			return nil, false, ""
+		}
+		return nil, false, classifyGitDiscoveryErr(err, lsErr.String(), "ls-files")
 	}
 	var files []string
-	for _, chunk := range bytes.Split(raw, []byte{0}) {
+	for _, chunk := range bytes.Split(lsOut.Bytes(), []byte{0}) {
 		if len(chunk) > 0 {
 			files = append(files, string(chunk))
 		}
 	}
-	return files, true
+	return files, true, ""
+}
+
+func normalizeExcludeGlob(raw string) (string, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", errors.New("--exclude requires a non-empty glob pattern")
+	}
+	if hasASCIIControlChars(s) {
+		return "", errors.New("--exclude pattern contains control characters")
+	}
+	s = strings.ReplaceAll(s, `\`, "/")
+	for strings.HasPrefix(s, "./") {
+		s = strings.TrimPrefix(s, "./")
+	}
+	s = strings.TrimLeft(s, "/")
+	trailingSlash := strings.HasSuffix(s, "/")
+	s = strings.TrimRight(s, "/")
+	if s == "" {
+		return "", errors.New("--exclude requires a non-empty glob pattern")
+	}
+	rawSegs := strings.Split(s, "/")
+	segs := make([]string, 0, len(rawSegs)+1)
+	for _, seg := range rawSegs {
+		if seg == "" || seg == "." {
+			continue
+		}
+		if seg == ".." {
+			return "", errors.New("--exclude pattern must stay inside --repo (no '..' segment)")
+		}
+		if seg != "**" {
+			if _, err := path.Match(seg, ""); err != nil {
+				return "", errors.New("invalid --exclude glob syntax")
+			}
+		}
+		if seg == "**" && len(segs) > 0 && segs[len(segs)-1] == "**" {
+			continue
+		}
+		segs = append(segs, seg)
+	}
+	if len(segs) == 0 {
+		return "", errors.New("--exclude requires a non-empty glob pattern")
+	}
+	if trailingSlash && segs[len(segs)-1] != "**" {
+		segs = append(segs, "**")
+	}
+	return strings.Join(segs, "/"), nil
+}
+
+func matchGlobSegments(patSegs, pathSegs []string) bool {
+	pLen, sLen := len(patSegs), len(pathSegs)
+	// dp[i][j] reports whether patSegs[i:] matches pathSegs[j:].
+	dp := make([][]bool, pLen+1)
+	for i := range dp {
+		dp[i] = make([]bool, sLen+1)
+	}
+	dp[pLen][sLen] = true
+	for i := pLen - 1; i >= 0; i-- {
+		if patSegs[i] == "**" {
+			dp[i][sLen] = dp[i+1][sLen]
+		}
+	}
+	for i := pLen - 1; i >= 0; i-- {
+		for j := sLen - 1; j >= 0; j-- {
+			if patSegs[i] == "**" {
+				dp[i][j] = dp[i+1][j] || dp[i][j+1]
+			} else if ok, _ := path.Match(patSegs[i], pathSegs[j]); ok {
+				dp[i][j] = dp[i+1][j+1]
+			}
+		}
+	}
+	return dp[0][0]
+}
+
+func shouldSkipDir(patterns []string, relDir string) bool {
+	if len(patterns) == 0 || relDir == "" || relDir == "." {
+		return false
+	}
+	dirSegs := strings.Split(strings.Trim(relDir, "/"), "/")
+	for _, pat := range patterns {
+		patSegs := strings.Split(pat, "/")
+		if matchGlobSegments(patSegs, dirSegs) {
+			return true
+		}
+		if len(patSegs) >= 2 && patSegs[len(patSegs)-1] == "**" {
+			if matchGlobSegments(patSegs[:len(patSegs)-1], dirSegs) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func isExcludedPath(patterns []string, relPath string) bool {
+	if len(patterns) == 0 || relPath == "" || relPath == "." {
+		return false
+	}
+	pathSegs := strings.Split(strings.Trim(relPath, "/"), "/")
+	for _, pat := range patterns {
+		patSegs := strings.Split(pat, "/")
+		if matchGlobSegments(patSegs, pathSegs) {
+			return true
+		}
+		// Match any ancestor directory prefix (e.g. --exclude fixtures skips fixtures/go.mod).
+		for k := 1; k < len(pathSegs); k++ {
+			if matchGlobSegments(patSegs, pathSegs[:k]) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func hasIgnoredManifestSegment(rel string) bool {
@@ -681,6 +875,17 @@ func hasIgnoredManifestSegment(rel string) bool {
 
 var maxFallbackWalkEntries = 20000
 
+type fallbackWalkResult struct {
+	files         []string
+	completed     bool
+	truncated     bool
+	walkErrs      int
+	depthLimitHit bool
+	entryLimitHit bool
+	unreadableDir bool
+	offendingPath string
+}
+
 func walkFallbackFiles(root string, maxDepth int) []string {
 	files, _ := walkFallbackFilesContext(context.Background(), root, maxDepth)
 	return files
@@ -692,33 +897,53 @@ func walkFallbackFilesContext(ctx context.Context, root string, maxDepth int) ([
 }
 
 func walkFallbackFilesDetailed(ctx context.Context, root string, maxDepth int) ([]string, bool, bool, int) {
-	var files []string
+	r := walkFallbackFilesWithOptions(ctx, root, maxDepth, nil)
+	return r.files, r.completed, r.truncated, r.walkErrs
+}
+
+func walkFallbackFilesWithOptions(ctx context.Context, root string, maxDepth int, excludes []string) fallbackWalkResult {
+	var res fallbackWalkResult
 	visited := 0
 	aborted := false
-	truncated := false
-	walkErrs := 0
 	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if ctx.Err() != nil {
 			aborted = true
 			return fs.SkipAll
 		}
+		rel, rerr := filepath.Rel(root, p)
+		relSlash := ""
+		if rerr == nil && rel != "." {
+			relSlash = filepath.ToSlash(rel)
+			if len(excludes) > 0 {
+				if isExcludedPath(excludes, relSlash) || ((d == nil || d.IsDir()) && shouldSkipDir(excludes, relSlash)) {
+					if d != nil && d.IsDir() {
+						return filepath.SkipDir
+					}
+					return nil
+				}
+			}
+		}
 		if err != nil {
-			walkErrs++
+			res.walkErrs++
+			res.unreadableDir = true
+			if res.offendingPath == "" && relSlash != "" {
+				res.offendingPath = relSlash
+			}
 			return nil
 		}
 		visited++
 		if visited > maxFallbackWalkEntries {
-			truncated = true
+			res.truncated = true
+			res.entryLimitHit = true
+			if res.offendingPath == "" && relSlash != "" {
+				res.offendingPath = relSlash
+			}
 			return fs.SkipAll
 		}
-		rel, rerr := filepath.Rel(root, p)
-		if rerr != nil {
+		if rerr != nil || rel == "." {
 			return nil
 		}
-		if rel == "." {
-			return nil
-		}
-		depth := strings.Count(filepath.ToSlash(rel), "/")
+		depth := strings.Count(relSlash, "/")
 		if d.IsDir() {
 			name := d.Name()
 			if name == ".git" || name == "node_modules" ||
@@ -729,17 +954,22 @@ func walkFallbackFilesDetailed(ctx context.Context, root string, maxDepth int) (
 			// subtrees never exhaust the 20k interactive discovery budget, while flagging
 			// Truncated for stateless CI ingestion.
 			if depth >= maxDepth {
-				truncated = true
+				res.truncated = true
+				res.depthLimitHit = true
+				if res.offendingPath == "" {
+					res.offendingPath = relSlash
+				}
 				return filepath.SkipDir
 			}
 			return nil
 		}
 		if d.Type().IsRegular() || d.Type()&os.ModeSymlink != 0 {
-			files = append(files, rel)
+			res.files = append(res.files, rel)
 		}
 		return nil
 	})
-	return files, !aborted && ctx.Err() == nil, truncated, walkErrs
+	res.completed = !aborted && ctx.Err() == nil
+	return res
 }
 
 // extractGoMods reads any go_mod array from a raw projection JSON document.

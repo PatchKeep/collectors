@@ -1,6 +1,7 @@
 package collect
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"crypto/tls"
@@ -17,6 +18,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1159,11 +1162,11 @@ func TestGoPrivacyAcrossRepoAndSBOM(t *testing.T) {
 		t.Fatalf("auto-discovered SBOM with matching --private should hold private module: rows=%+v err=%v", p.Rows, err)
 	}
 
-	// Deeply nested non-Git repo beyond fallback maxDepth MUST fail closed as truncated!
+	// Deeply nested non-Git repo beyond default fallback maxDepth (16) MUST fail closed as truncated!
 	deepRepo := t.TempDir()
 	_ = os.WriteFile(filepath.Join(deepRepo, "package.json"), []byte(`{"name":"root","version":"1.0.0"}`), 0o600)
 	_ = os.WriteFile(filepath.Join(deepRepo, "package-lock.json"), []byte(`{"name":"root","version":"1.0.0","lockfileVersion":3,"packages":{"":{"name":"root","version":"1.0.0"}}}`), 0o600)
-	deepSub := filepath.Join(deepRepo, "a", "b", "c", "d", "e", "f")
+	deepSub := filepath.Join(deepRepo, "d01", "d02", "d03", "d04", "d05", "d06", "d07", "d08", "d09", "d10", "d11", "d12", "d13", "d14", "d15", "d16", "d17")
 	_ = os.MkdirAll(deepSub, 0o700)
 	_ = os.WriteFile(filepath.Join(deepSub, "package-lock.json"), []byte(`{"name":"deep","version":"1.0.0","lockfileVersion":3,"packages":{"":{"name":"deep","version":"1.0.0"}}}`), 0o600)
 	if _, err := projectRepoDir(context.Background(), deepRepo, nil, true); err == nil || !strings.Contains(err.Error(), "incomplete") {
@@ -1503,4 +1506,637 @@ esac
 			t.Fatalf("describeIngestError(errTLS) should mention --ca: %q", got)
 		}
 	})
+}
+
+func TestNonGitDiscoveryDepthFlagsAndDiagnostics(t *testing.T) {
+	t.Setenv("GOENV", filepath.Join(t.TempDir(), "go.env"))
+	t.Setenv("GOPRIVATE", "")
+	t.Setenv("GONOPROXY", "")
+	t.Setenv("GONOSUMDB", "")
+
+	// Minimal repro: non-Git repo with go.mod + empty 6-level subdir a/b/c/d/e/f.
+	repo := t.TempDir()
+	goMod := "module github.com/acme/demo\n\ngo 1.22.3\n\nrequire golang.org/x/text v0.16.0\n"
+	if err := os.WriteFile(filepath.Join(repo, "go.mod"), []byte(goMod), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(repo, "a", "b", "c", "d", "e", "f"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Succeeds by default now that default fallback maxDepth is 16.
+	var out, errOut bytes.Buffer
+	if c := PushMain(context.Background(), []string{"--name", "prod/demo", "--repo", repo, "--review"}, &out, &errOut, testEnvMap(nil)); c != 0 {
+		t.Fatalf("default depth=16 should succeed on 6-level subdir: code=%d stdout=%s stderr=%s", c, out.String(), errOut.String())
+	}
+
+	// 2. Explicit --max-depth 5 fails closed with exact cause, offending path, limit, mode, git reason, and manifests found.
+	out.Reset()
+	errOut.Reset()
+	if c := PushMain(context.Background(), []string{"--name", "prod/demo", "--repo", repo, "--max-depth", "5", "--review"}, &out, &errOut, testEnvMap(nil)); c != 1 {
+		t.Fatalf("--max-depth 5 should fail closed with exit 1, got %d (stderr=%q)", c, errOut.String())
+	}
+	msg := errOut.String()
+	for _, want := range []string{"depth limit", "5", "a/b/c/d/e/f", "filesystem", "manifests found: 1", "--max-depth", "--exclude", "--manifest"} {
+		if !strings.Contains(msg, want) {
+			t.Fatalf("non-CI depth-limit error missing %q: %q", want, msg)
+		}
+	}
+
+	// 3. Same failure under --ci redacts local offending path while preserving cause, limit, mode, and count.
+	out.Reset()
+	errOut.Reset()
+	apiKey := testIngestAPIKey(0x81)
+	if c := PushMain(context.Background(), []string{"--name", "prod/demo", "--repo", repo, "--max-depth", "5", "--ci"}, &out, &errOut, testEnvMap(map[string]string{"PATKP_API_KEY": apiKey})); c != 1 {
+		t.Fatalf("--max-depth 5 --ci should fail closed with exit 1, got %d (stderr=%q)", c, errOut.String())
+	}
+	ciMsg := errOut.String()
+	for _, want := range []string{"depth limit", "5", "filesystem", "manifests found: 1"} {
+		if !strings.Contains(ciMsg, want) {
+			t.Fatalf("CI depth-limit error missing %q: %q", want, ciMsg)
+		}
+	}
+	if strings.Contains(ciMsg, "a/b/c/d/e/f") || strings.Contains(ciMsg, repo) {
+		t.Fatalf("CI depth-limit error leaked local repo path: %q", ciMsg)
+	}
+
+	// 4. --max-depth 20, --manifest go.mod, and --exclude 'a/**' all succeed cleanly.
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{"max_depth_20", []string{"--name", "prod/demo", "--repo", repo, "--max-depth", "20", "--review"}},
+		{"manifest_go_mod", []string{"--name", "prod/demo", "--repo", repo, "--max-depth", "5", "--manifest", "go.mod", "--review"}},
+		{"exclude_a_glob", []string{"--name", "prod/demo", "--repo", repo, "--max-depth", "5", "--exclude", "a/**", "--review"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var o, eo bytes.Buffer
+			if c := PushMain(context.Background(), tc.args, &o, &eo, testEnvMap(nil)); c != 0 {
+				t.Fatalf("%s failed: code=%d stdout=%s stderr=%s", tc.name, c, o.String(), eo.String())
+			}
+		})
+	}
+
+	// 5. --manifest rejects path traversal (../outside) and out-of-repo symlinks.
+	out.Reset()
+	errOut.Reset()
+	if c := PushMain(context.Background(), []string{"--name", "prod/demo", "--repo", repo, "--manifest", "../outside/go.mod", "--review"}, &out, &errOut, testEnvMap(nil)); c != 2 {
+		t.Fatalf("--manifest traversal must exit 2, got %d (stderr=%q)", c, errOut.String())
+	}
+	outsideDir := t.TempDir()
+	outsideGoMod := filepath.Join(outsideDir, "go.mod")
+	_ = os.WriteFile(outsideGoMod, []byte(goMod), 0o600)
+	symRepo := t.TempDir()
+	_ = os.Symlink(outsideGoMod, filepath.Join(symRepo, "go.mod"))
+	out.Reset()
+	errOut.Reset()
+	if c := PushMain(context.Background(), []string{"--name", "prod/demo", "--repo", symRepo, "--manifest", "go.mod", "--ci"}, &out, &errOut, testEnvMap(map[string]string{"PATKP_API_KEY": apiKey})); c != 1 {
+		t.Fatalf("--manifest symlink escape must exit 1, got %d (stderr=%q)", c, errOut.String())
+	}
+	if strings.Contains(errOut.String(), outsideDir) {
+		t.Fatalf("--manifest symlink escape leaked host path: %q", errOut.String())
+	}
+
+	// 6. Entry-limit diagnostic names entry limit, limit value, and redacts path under --ci.
+	prevMax := maxFallbackWalkEntries
+	maxFallbackWalkEntries = 3
+	defer func() { maxFallbackWalkEntries = prevMax }()
+	entryRepo := t.TempDir()
+	_ = os.WriteFile(filepath.Join(entryRepo, "go.mod"), []byte(goMod), 0o600)
+	for i := 0; i < 5; i++ {
+		_ = os.WriteFile(filepath.Join(entryRepo, fmt.Sprintf("z-%d.txt", i)), []byte("x"), 0o600)
+	}
+	out.Reset()
+	errOut.Reset()
+	if c := PushMain(context.Background(), []string{"--name", "prod/demo", "--repo", entryRepo, "--review"}, &out, &errOut, testEnvMap(nil)); c != 1 {
+		t.Fatalf("entry limit should exit 1, got %d", c)
+	}
+	if !strings.Contains(errOut.String(), "entry limit (3)") || !strings.Contains(errOut.String(), "manifests found: 1") {
+		t.Fatalf("unexpected entry-limit diagnostic: %q", errOut.String())
+	}
+	// --manifest bypasses the entry-limit walk completely!
+	out.Reset()
+	errOut.Reset()
+	if c := PushMain(context.Background(), []string{"--name", "prod/demo", "--repo", entryRepo, "--manifest", "go.mod", "--review"}, &out, &errOut, testEnvMap(nil)); c != 0 {
+		t.Fatalf("--manifest should bypass entry limit, got %d (%s)", c, errOut.String())
+	}
+	maxFallbackWalkEntries = prevMax
+
+	// 7. Git dubious ownership / safe.directory reason is captured and surfaced.
+	if got := classifyGitDiscoveryErr(errors.New("exit status 128"), "fatal: detected dubious ownership in repository at '/mnt/c/repo'\nTo add an exception for this directory, call:\n\tgit config --global --add safe.directory /mnt/c/repo", "rev-parse"); !strings.Contains(got, "dubious ownership") || !strings.Contains(got, "safe.directory") {
+		t.Fatalf("classifyGitDiscoveryErr dubious ownership = %q", got)
+	}
+	if got := classifyGitDiscoveryErr(exec.ErrNotFound, "", "rev-parse"); got != "git not installed" {
+		t.Fatalf("classifyGitDiscoveryErr ErrNotFound = %q", got)
+	}
+	if runtime.GOOS != "windows" {
+		fakeBin := t.TempDir()
+		fakeGit := filepath.Join(fakeBin, "git")
+		script := "#!/bin/sh\necho \"fatal: detected dubious ownership in repository at '/mnt/c/work'\" >&2\nexit 128\n"
+		if err := os.WriteFile(fakeGit, []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", fakeBin+string(os.PathListSeparator)+os.Getenv("PATH"))
+		out.Reset()
+		errOut.Reset()
+		if c := PushMain(context.Background(), []string{"--name", "prod/demo", "--repo", repo, "--max-depth", "5", "--review"}, &out, &errOut, testEnvMap(nil)); c != 1 {
+			t.Fatalf("stub dubious-ownership git with --max-depth 5 should fail closed, got %d", c)
+		}
+		if !strings.Contains(errOut.String(), "dubious ownership") || strings.Contains(errOut.String(), "/mnt/c/work") {
+			t.Fatalf("dubious ownership diagnostic mismatch or leaked path: %q", errOut.String())
+		}
+	}
+
+	// 8. Unreadable directory diagnostic + --exclude recovery (POSIX non-root).
+	if runtime.GOOS != "windows" && os.Geteuid() != 0 {
+		unreadableRepo := t.TempDir()
+		_ = os.WriteFile(filepath.Join(unreadableRepo, "go.mod"), []byte(goMod), 0o600)
+		locked := filepath.Join(unreadableRepo, "secret-dir")
+		_ = os.MkdirAll(locked, 0o700)
+		_ = os.Chmod(locked, 0o000)
+		defer os.Chmod(locked, 0o700)
+
+		out.Reset()
+		errOut.Reset()
+		if c := PushMain(context.Background(), []string{"--name", "prod/demo", "--repo", unreadableRepo, "--review"}, &out, &errOut, testEnvMap(nil)); c != 1 {
+			t.Fatalf("unreadable dir should fail closed, got %d", c)
+		}
+		if !strings.Contains(errOut.String(), "unreadable directory") || !strings.Contains(errOut.String(), "secret-dir") {
+			t.Fatalf("non-CI unreadable-dir diagnostic mismatch: %q", errOut.String())
+		}
+		out.Reset()
+		errOut.Reset()
+		if c := PushMain(context.Background(), []string{"--name", "prod/demo", "--repo", unreadableRepo, "--ci"}, &out, &errOut, testEnvMap(map[string]string{"PATKP_API_KEY": apiKey})); c != 1 {
+			t.Fatalf("unreadable dir --ci should fail closed, got %d", c)
+		}
+		if !strings.Contains(errOut.String(), "unreadable directory") || strings.Contains(errOut.String(), "secret-dir") {
+			t.Fatalf("CI unreadable-dir diagnostic leaked dir name or missed cause: %q", errOut.String())
+		}
+		out.Reset()
+		errOut.Reset()
+		if c := PushMain(context.Background(), []string{"--name", "prod/demo", "--repo", unreadableRepo, "--exclude", "secret-dir/**", "--review"}, &out, &errOut, testEnvMap(nil)); c != 0 {
+			t.Fatalf("--exclude on unreadable dir should succeed, got %d (stderr=%q)", c, errOut.String())
+		}
+	}
+
+	// 9. Flag validation guards on both push and k8s sync.
+	for _, bad := range [][]string{
+		{"--name", "prod/demo", "--repo", repo, "--max-depth", "0", "--review"},
+		{"--name", "prod/demo", "--repo", repo, "--max-depth", "-2", "--review"},
+		{"--name", "prod/demo", "--repo", repo, "--exclude", "[unclosed", "--review"},
+		{"--name", "prod/demo", "--sbom", "/tmp/x.json", "--max-depth", "10", "--review"},
+	} {
+		out.Reset()
+		errOut.Reset()
+		if c := PushMain(context.Background(), bad, &out, &errOut, testEnvMap(nil)); c != 2 {
+			t.Fatalf("push %v: got exit %d, want 2 (stderr=%q)", bad, c, errOut.String())
+		}
+	}
+	for _, bad := range [][]string{
+		{"sync", "--all-namespaces", "--max-depth", "10"},
+		{"sync", "--namespace", "prod", "--workload", "deployment/api", "--max-depth", "10"},
+		{"sync", "--namespace", "prod", "--workload", "deployment/api", "--repo", repo, "--max-depth", "0"},
+		{"sync", "--namespace", "prod", "--workload", "deployment/api", "--repo", repo, "--manifest", "../escape"},
+	} {
+		out.Reset()
+		errOut.Reset()
+		if c := K8sMain(context.Background(), bad, &out, &errOut, testEnvMap(nil)); c != 2 {
+			t.Fatalf("k8s %v: got exit %d, want 2 (stderr=%q)", bad, c, errOut.String())
+		}
+	}
+
+	// 10. K8s targeted sync honors --max-depth, --manifest, and --exclude on --repo.
+	const regHost = "reg.k8s-disc.test"
+	manAMD64Dig, _, _ := setupMockOCIRegistry(t, regHost)
+	imgAMD64 := "containerd://" + regHost + "/org/api@" + manAMD64Dig
+	podsJSON := fmt.Sprintf(`{"items":[{"metadata":{"name":"api-1","namespace":"prod","ownerReferences":[{"kind":"Deployment","name":"api","controller":true}]},"spec":{"nodeName":"n1"},"status":{"phase":"Running","conditions":[{"type":"Ready","status":"True"}],"containerStatuses":[{"name":"app","imageID":"%s","ready":true}]}}]}`, imgAMD64)
+	prevK8s := k8sOpts
+	t.Cleanup(func() { k8sOpts = prevK8s })
+	k8sOpts = k8s.Options{KubectlBin: writeTestKubectl(t, fmt.Sprintf(`
+case "$*" in
+  *"get namespace kube-system -o json"*) echo '{"metadata":{"name":"kube-system","uid":"uid-disc"}}' ;;
+  *"get pods"*) cat <<'EOF'
+%s
+EOF
+    ;;
+  *"get node n1"*) echo '{"status":{"nodeInfo":{"operatingSystem":"linux","architecture":"amd64"}}}' ;;
+  *) echo '{"items":[]}' ;;
+esac
+`, podsJSON))}
+
+	out.Reset()
+	errOut.Reset()
+	if c := K8sMain(context.Background(), []string{
+		"sync", "--namespace", "prod", "--workload", "deployment/api", "--container", "app",
+		"--repo", repo, "--max-depth", "5", "--review",
+	}, &out, &errOut, testEnvMap(nil)); c != 1 || !strings.Contains(errOut.String(), "depth limit (5)") {
+		t.Fatalf("k8s sync --max-depth 5 should fail with depth limit: code=%d stderr=%q", c, errOut.String())
+	}
+	out.Reset()
+	errOut.Reset()
+	if c := K8sMain(context.Background(), []string{
+		"sync", "--namespace", "prod", "--workload", "deployment/api", "--container", "app",
+		"--repo", repo, "--max-depth", "5", "--exclude", "a/**", "--review",
+	}, &out, &errOut, testEnvMap(nil)); c != 0 {
+		t.Fatalf("k8s sync --exclude a/** should succeed: code=%d stderr=%q", c, errOut.String())
+	}
+}
+
+func TestTimestampMain(t *testing.T) {
+	var out, errOut bytes.Buffer
+	if c := TimestampMain(nil, &out, &errOut); c != 0 {
+		t.Fatalf("TimestampMain exit=%d stderr=%q", c, errOut.String())
+	}
+	raw := out.String()
+	if !strings.HasSuffix(raw, "\n") {
+		t.Fatalf("expected trailing newline, got %q", raw)
+	}
+	msStr := strings.TrimSuffix(raw, "\n")
+	ms, err := strconv.ParseInt(msStr, 10, 64)
+	if err != nil || ms <= 0 {
+		t.Fatalf("expected positive Unix ms integer, got %q (%v)", msStr, err)
+	}
+	parsed, err := parseDeployTS(msStr)
+	if err != nil || parsed != ms {
+		t.Fatalf("parseDeployTS(%q) = %d, %v; want %d", msStr, parsed, err, ms)
+	}
+
+	for _, helpArg := range []string{"-h", "--help"} {
+		out.Reset()
+		errOut.Reset()
+		if c := TimestampMain([]string{helpArg}, &out, &errOut); c != 0 || !strings.Contains(out.String(), "--deploy-ts") {
+			t.Fatalf("TimestampMain(%q): code=%d out=%q err=%q", helpArg, c, out.String(), errOut.String())
+		}
+	}
+	for _, badArgs := range [][]string{{"--unknown"}, {"extra"}} {
+		out.Reset()
+		errOut.Reset()
+		if c := TimestampMain(badArgs, &out, &errOut); c != 2 {
+			t.Fatalf("TimestampMain(%v): code=%d, want 2 (stderr=%q)", badArgs, c, errOut.String())
+		}
+	}
+}
+
+func TestPatkpJSONActionableErrors(t *testing.T) {
+	const secretCanary = "SUPER_SECRET_CANARY_VALUE_999"
+	cases := []struct {
+		name     string
+		body     string
+		wantSub  []string
+		forbid   []string
+	}{
+		{
+			name:    "unknown_property",
+			body:    `{"private_patterns_typo":["@corp/*"]}`,
+			wantSub: []string{`.patkp.json: unknown property "private_patterns_typo"`, "allowed: private_patterns, env, exposure"},
+			forbid:  []string{"@corp/*"},
+		},
+		{
+			name:    "wrong_type_private_patterns_string",
+			body:    `{"private_patterns":"` + secretCanary + `"}`,
+			wantSub: []string{`.patkp.json: invalid type for "private_patterns"`, "got string", "expected array of strings"},
+			forbid:  []string{secretCanary},
+		},
+		{
+			name:    "wrong_type_private_patterns_element",
+			body:    `{"private_patterns":[123]}`,
+			wantSub: []string{`.patkp.json: invalid type for "private_patterns"`, "got number", "expected array of strings"},
+		},
+		{
+			name:    "wrong_type_env_number",
+			body:    `{"env":42}`,
+			wantSub: []string{`.patkp.json: invalid type for "env"`, "got number", "expected string"},
+		},
+		{
+			name:    "top_level_array",
+			body:    `["` + secretCanary + `"]`,
+			wantSub: []string{".patkp.json: expected JSON object", "got array"},
+			forbid:  []string{secretCanary},
+		},
+		{
+			name:    "top_level_null",
+			body:    `null`,
+			wantSub: []string{".patkp.json: expected JSON object", "got null"},
+		},
+		{
+			name:    "trailing_garbage",
+			body:    `{"env":"staging"} ` + secretCanary,
+			wantSub: []string{".patkp.json: invalid JSON syntax", "trailing data"},
+			forbid:  []string{secretCanary},
+		},
+		{
+			name:    "trailing_brace",
+			body:    `{"env":"staging"}}`,
+			wantSub: []string{".patkp.json: invalid JSON syntax", "trailing data"},
+		},
+		{
+			name:    "invalid_json_syntax",
+			body:    "{\"env\":\"staging\",\n  \"exposure\": \"" + secretCanary + "\"",
+			wantSub: []string{".patkp.json: invalid JSON syntax"},
+			forbid:  []string{secretCanary},
+		},
+		{
+			name:    "empty_file",
+			body:    "   \n",
+			wantSub: []string{".patkp.json: invalid JSON syntax", "empty file"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, ".patkp.json"), []byte(tc.body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			_, err := loadRepoPatkpConfig(dir)
+			if err == nil {
+				t.Fatalf("expected error for %s, got nil", tc.name)
+			}
+			msg := err.Error()
+			for _, sub := range tc.wantSub {
+				if !strings.Contains(msg, sub) {
+					t.Errorf("error %q missing %q", msg, sub)
+				}
+			}
+			for _, bad := range tc.forbid {
+				if strings.Contains(msg, bad) {
+					t.Errorf("error %q leaked forbidden content %q", msg, bad)
+				}
+			}
+		})
+	}
+}
+
+func buildTestGoBinaryWithDep(t *testing.T) string {
+	t.Helper()
+	if _, err := exec.LookPath("go"); err != nil {
+		t.Skip("go toolchain not on PATH")
+	}
+	// Create a tiny offline file:// GOPROXY serving one public-shaped dependency
+	// (github.com/publicorg/lib@v1.2.3) and one same-org dependency
+	// (github.com/acme/internal@v1.0.0) so debug/buildinfo records real linked deps.
+	proxyDir := t.TempDir()
+	writeProxyMod := func(modPath, ver, goSrc string) {
+		t.Helper()
+		modDir := filepath.Join(proxyDir, filepath.FromSlash(modPath), "@v")
+		if err := os.MkdirAll(modDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(modDir, ver+".info"), []byte(`{"Version":"`+ver+`","Time":"2026-01-01T00:00:00Z"}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		modText := "module " + modPath + "\n\ngo 1.22\n"
+		if err := os.WriteFile(filepath.Join(modDir, ver+".mod"), []byte(modText), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		zf, err := os.Create(filepath.Join(modDir, ver+".zip"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		zw := zip.NewWriter(zf)
+		prefix := modPath + "@" + ver + "/"
+		for name, content := range map[string]string{
+			prefix + "go.mod": modText,
+			prefix + "lib.go": goSrc,
+		} {
+			w, err := zw.Create(name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := w.Write([]byte(content)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := zw.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := zf.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeProxyMod("github.com/publicorg/lib", "v1.2.3", "package lib\nfunc Hello() string { return \"ok\" }\n")
+	writeProxyMod("github.com/acme/internal", "v1.0.0", "package internal\nfunc Secret() string { return \"s\" }\n")
+
+	srcDir := t.TempDir()
+	modCache := t.TempDir()
+	mainGoMod := "module github.com/acme/demo\n\ngo 1.22\n\nrequire (\n\tgithub.com/acme/internal v1.0.0\n\tgithub.com/publicorg/lib v1.2.3\n)\n"
+	mainGo := "package main\nimport (\n\t\"fmt\"\n\t\"github.com/acme/internal\"\n\t\"github.com/publicorg/lib\"\n)\nfunc main() { fmt.Println(lib.Hello(), internal.Secret()) }\n"
+	if err := os.WriteFile(filepath.Join(srcDir, "go.mod"), []byte(mainGoMod), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(srcDir, "main.go"), []byte(mainGo), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	binPath := filepath.Join(t.TempDir(), "demo-bin")
+	if runtime.GOOS == "windows" {
+		binPath += ".exe"
+	}
+	proxyURL := "file://" + filepath.ToSlash(proxyDir)
+	if runtime.GOOS == "windows" && !strings.HasPrefix(proxyURL, "file:///") {
+		proxyURL = "file:///" + filepath.ToSlash(proxyDir)
+	}
+	cmd := exec.Command("go", "build", "-mod=mod", "-modcacherw", "-o", binPath, ".")
+	cmd.Dir = srcDir
+	cmd.Env = append(os.Environ(),
+		"GOENV=off",
+		"GOPROXY="+proxyURL,
+		"GOSUMDB=off",
+		"GOTOOLCHAIN=local",
+		"GOMODCACHE="+modCache,
+		"GOPRIVATE=",
+		"GONOPROXY=",
+		"GONOSUMDB=",
+		"GOFLAGS=",
+	)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("go build synthetic binary failed: %v\n%s", err, string(out))
+	}
+	return binPath
+}
+
+func TestPushAndK8sBinaryFlagAndStdlibReviewNote(t *testing.T) {
+	t.Setenv("GOENV", filepath.Join(t.TempDir(), "go.env"))
+	t.Setenv("GOPRIVATE", "")
+	t.Setenv("GONOPROXY", "")
+	t.Setenv("GONOSUMDB", "")
+
+	binPath := buildTestGoBinaryWithDep(t)
+
+	// 1. patkp push --name prod/api --binary <bin> --review --full emits exact go1.x.y stdlib + linked public dep,
+	// holds same-org github.com/acme/internal locally, and does NOT emit the go.mod unknown-stdlib note.
+	var out, errOut bytes.Buffer
+	if c := PushMain(context.Background(), []string{
+		"--name", "prod/api", "--binary", binPath, "--review", "--full",
+	}, &out, &errOut, testEnvMap(nil)); c != 0 {
+		t.Fatalf("push --binary --review --full failed: code=%d stderr=%q", c, errOut.String())
+	}
+	reviewOut := out.String()
+	wantStdlib := toolchain(runtime.Version())
+	if wantStdlib == "" || !strings.Contains(reviewOut, `"name":"stdlib","version":"`+wantStdlib+`"`) {
+		t.Fatalf("expected observed stdlib %q in --binary review payload, got:\n%s", wantStdlib, reviewOut)
+	}
+	if !strings.Contains(reviewOut, `"name":"github.com/publicorg/lib","version":"v1.2.3"`) {
+		t.Fatalf("expected linked public dep in --binary review payload, got:\n%s", reviewOut)
+	}
+	if !strings.Contains(reviewOut, `"covers":"binary"`) {
+		t.Fatalf("expected placement covers=binary for standalone --binary push, got:\n%s", reviewOut)
+	}
+	if !strings.Contains(reviewOut, "golang/github.com/acme/internal") {
+		t.Fatalf("expected same-org dep listed under held locally in --review, got:\n%s", reviewOut)
+	}
+	if strings.Contains(reviewOut, `"name":"github.com/acme/internal"`) {
+		t.Fatalf("same-org dep leaked into outgoing components JSON:\n%s", reviewOut)
+	}
+	if strings.Contains(reviewOut, "pass --binary <path>") {
+		t.Fatalf("did not expect unknown-stdlib note when --binary provided exact stdlib:\n%s", reviewOut)
+	}
+
+	// 2. Nonexistent, non-Go text file, and directory are rejected cleanly without leaking paths under --ci.
+	notGo := filepath.Join(t.TempDir(), "not-a-go-binary.txt")
+	_ = os.WriteFile(notGo, []byte("hello world"), 0o600)
+	missingBin := filepath.Join(t.TempDir(), "does-not-exist-bin")
+	apiKey := testIngestAPIKey(0x92)
+	env := testEnvMap(map[string]string{"PATKP_API_KEY": apiKey})
+	for _, tc := range []struct {
+		name    string
+		path    string
+		wantErr string
+	}{
+		{"missing", missingBin, "not found"},
+		{"non_go", notGo, "no Go buildinfo"},
+		{"directory", t.TempDir(), "not a regular file"},
+	} {
+		t.Run("bad_binary_"+tc.name, func(t *testing.T) {
+			var o, eo bytes.Buffer
+			if c := PushMain(context.Background(), []string{"--name", "prod/api", "--binary", tc.path, "--ci"}, &o, &eo, env); c != 1 {
+				t.Fatalf("bad binary %s: exit=%d, want 1 (stderr=%q)", tc.name, c, eo.String())
+			}
+			if !strings.Contains(eo.String(), tc.wantErr) {
+				t.Fatalf("bad binary %s stderr=%q missing %q", tc.name, eo.String(), tc.wantErr)
+			}
+			if strings.Contains(eo.String(), tc.path) {
+				t.Fatalf("bad binary %s leaked host path under --ci: %q", tc.name, eo.String())
+			}
+		})
+	}
+
+	// 3. Combined --image + --binary push and targeted k8s sync --workload ... --binary produce coverage_scope="combined"
+	// with both OS packages and exact Go stdlib + linked deps.
+	const regHost = "reg.bin-combined.test"
+	manAMD64Dig, _, _ := setupMockOCIRegistry(t, regHost)
+	imgRef := regHost + "/org/api@" + manAMD64Dig
+
+	var mu sync.Mutex
+	var received []ingestBody
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		var req ingestBody
+		_ = json.Unmarshal(b, &req)
+		mu.Lock()
+		received = append(received, req)
+		mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+	caFile := writeTestServerCA(t, srv)
+
+	out.Reset()
+	errOut.Reset()
+	if c := PushMain(context.Background(), []string{
+		"--name", "prod/api", "--image", imgRef, "--platform", "linux/amd64",
+		"--binary", binPath, "--ci", "--url", srv.URL, "--ca", caFile,
+	}, &out, &errOut, env); c != 0 {
+		t.Fatalf("push --image --binary failed: code=%d stderr=%q", c, errOut.String())
+	}
+	mu.Lock()
+	if len(received) != 1 || received[0].CoverageScope != "combined" {
+		t.Fatalf("expected 1 combined push ingest, got %+v", received)
+	}
+	hasOS, hasStdlib, hasLinked := false, false, false
+	for _, r := range received[0].Components {
+		if r.Ecosystem == "apk-alpine-3.22" && r.Name == "openssl" {
+			hasOS = true
+		}
+		if r.Ecosystem == "golang" && r.Name == "stdlib" && r.Version == wantStdlib {
+			hasStdlib = true
+		}
+		if r.Ecosystem == "golang" && r.Name == "github.com/publicorg/lib" && r.Version == "v1.2.3" {
+			hasLinked = true
+		}
+	}
+	mu.Unlock()
+	if !hasOS || !hasStdlib || !hasLinked {
+		t.Fatalf("combined --image --binary missing expected rows: os=%v stdlib=%v linked=%v", hasOS, hasStdlib, hasLinked)
+	}
+
+	// Targeted k8s sync --workload ... --binary
+	podsJSON := fmt.Sprintf(`{"items":[{"metadata":{"name":"api-1","namespace":"prod","ownerReferences":[{"kind":"Deployment","name":"api","controller":true}]},"spec":{"nodeName":"n1"},"status":{"phase":"Running","conditions":[{"type":"Ready","status":"True"}],"containerStatuses":[{"name":"app","imageID":"containerd://%s","ready":true}]}}]}`, imgRef)
+	prevK8s := k8sOpts
+	t.Cleanup(func() { k8sOpts = prevK8s })
+	k8sOpts = k8s.Options{KubectlBin: writeTestKubectl(t, fmt.Sprintf(`
+case "$*" in
+  *"get namespace kube-system -o json"*) echo '{"metadata":{"name":"kube-system","uid":"uid-bin"}}' ;;
+  *"get pods"*) cat <<'EOF'
+%s
+EOF
+    ;;
+  *"get node n1"*) echo '{"status":{"nodeInfo":{"operatingSystem":"linux","architecture":"amd64"}}}' ;;
+  *) echo '{"items":[]}' ;;
+esac
+`, podsJSON))}
+
+	// Fleet k8s sync with --binary must fail with exit 2.
+	out.Reset()
+	errOut.Reset()
+	if c := K8sMain(context.Background(), []string{"sync", "--all-namespaces", "--binary", binPath}, &out, &errOut, env); c != 2 {
+		t.Fatalf("fleet k8s sync --binary must exit 2, got %d", c)
+	}
+	out.Reset()
+	errOut.Reset()
+	if c := K8sMain(context.Background(), []string{
+		"sync", "--namespace", "prod", "--workload", "deployment/api", "--container", "app",
+		"--binary", binPath, "--ci", "--url", srv.URL, "--ca", caFile,
+	}, &out, &errOut, env); c != 0 {
+		t.Fatalf("k8s sync --workload --binary failed: code=%d stderr=%q", c, errOut.String())
+	}
+	mu.Lock()
+	k8sReq := received[len(received)-1]
+	mu.Unlock()
+	if k8sReq.CoverageScope != "combined" {
+		t.Fatalf("k8s sync --workload --binary coverage_scope = %q, want combined", k8sReq.CoverageScope)
+	}
+
+	// 4. --review prose stdlib clarity note (without altering JSON wire schema).
+	// Case A: go.mod declares enforced minimum Go 1.22.3 with toolchain directive (declared set, version "").
+	repoDeclared := t.TempDir()
+	_ = os.WriteFile(filepath.Join(repoDeclared, "go.mod"), []byte("module github.com/acme/a\n\ngo 1.22.3\n\ntoolchain go1.22.3\n\nrequire golang.org/x/text v0.16.0\n"), 0o600)
+	out.Reset()
+	errOut.Reset()
+	if c := PushMain(context.Background(), []string{"--name", "prod/a", "--repo", repoDeclared, "--review", "--full"}, &out, &errOut, testEnvMap(nil)); c != 0 {
+		t.Fatalf("push --review go.mod declared failed: %d %s", c, errOut.String())
+	}
+	wantNoteA := "go.mod declares minimum Go 1.22.3 (not observed runtime); pass --binary <path> for exact Go stdlib & linked modules"
+	if !strings.Contains(out.String(), wantNoteA) {
+		t.Fatalf("missing declared stdlib review note %q in:\n%s", wantNoteA, out.String())
+	}
+	if !strings.Contains(out.String(), `{"ecosystem":"golang","name":"stdlib","version":"","declared":"1.22.3"}`) {
+		t.Fatalf("JSON wire schema for declared stdlib changed unexpectedly:\n%s", out.String())
+	}
+
+	// Case B: go.mod declares Go 1.20 (no enforced floor -> declared empty, version "").
+	repoUnknown := t.TempDir()
+	_ = os.WriteFile(filepath.Join(repoUnknown, "go.mod"), []byte("module github.com/acme/b\n\ngo 1.20\n\nrequire golang.org/x/text v0.16.0\n"), 0o600)
+	out.Reset()
+	errOut.Reset()
+	if c := PushMain(context.Background(), []string{"--name", "prod/b", "--repo", repoUnknown, "--review", "--full"}, &out, &errOut, testEnvMap(nil)); c != 0 {
+		t.Fatalf("push --review go.mod unknown failed: %d %s", c, errOut.String())
+	}
+	wantNoteB := "Go stdlib version unknown from go.mod; pass --binary <path> for exact runtime version"
+	if !strings.Contains(out.String(), wantNoteB) {
+		t.Fatalf("missing unknown stdlib review note %q in:\n%s", wantNoteB, out.String())
+	}
+	if !strings.Contains(out.String(), `{"ecosystem":"golang","name":"stdlib","version":""}`) {
+		t.Fatalf("JSON wire schema for unknown stdlib changed unexpectedly:\n%s", out.String())
+	}
 }
