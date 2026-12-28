@@ -15,6 +15,7 @@ import (
 	"syscall"
 
 	"github.com/PatchKeep/collectors/internal/collect"
+	"github.com/PatchKeep/collectors/internal/mcp"
 )
 
 // version is overridden at build time via -ldflags "-X main.version=...".
@@ -55,9 +56,17 @@ Usage:
   patkp --source SOURCE_ID                      Rescan a local source or connect a specific source
   patkp k8s sync [FLAGS]                        Sync Kubernetes workloads in CI using PATKP_API_KEY
   patkp push --name LABEL [FLAGS]               Push a repo, OCI image, Go binary, or SBOM in CI using PATKP_API_KEY
+  patkp verify --run RUN_UUID [FLAGS]           Verify evaluation outcome and fix closure for an uploaded run
+  patkp risk [FLAGS]                            List grouped open remediation actions and urgent risks
+  patkp config [FLAGS]                          Inspect non-secret project posture and Console-only change links
+  patkp sources [FLAGS]                         List monitored sources and open finding counts
+  patkp finding FINDING_ID [FLAGS]              Inspect advisory provenance and suppression history for one finding
+  patkp packages --ecosystem ECO --name PKG     Check installed versions and safe upgrade stops for a package
+  patkp triage mark|escalate|withdraw|list|link Submit or list guarded triage markers and action work links
+  patkp mcp [FLAGS]                             Run a local stdio MCP server scoped to PATKP_API_KEY grants
   patkp doctor [FLAGS]                          Run zero-upload local diagnostics (repo, k8s, optional --check-auth)
   patkp privacy check|init|explain [FLAGS]      Audit privacy rules, generate .patkp.json, or explain package handling
-  patkp auth test [FLAGS]                       Verify PATKP_API_KEY without uploading an inventory
+  patkp auth test [FLAGS]                       Verify PATKP_API_KEY and required grants without uploading an inventory
   patkp timestamp                               Print current UTC Unix timestamp in milliseconds (for --deploy-ts)
   patkp collect --setup FILE [--dir DIR]        Install a downloaded source setup file
   patkp collect --config SOURCE.json --review   Preview what would be sent (nothing leaves this machine)
@@ -70,10 +79,14 @@ Usage:
 Examples:
   patkp
   patkp k8s sync --all-namespaces --prune-missing --ci
-  patkp push --name production/api --repo . --ci
+  patkp push --name production/api --repo . --ci --wait
+  patkp verify --run <run-uuid> --wait --json
+  patkp risk --urgent --json
+  patkp config --json
+  patkp mcp
   patkp doctor --repo .
   patkp privacy check --repo .
-  patkp auth test
+  patkp auth test --require-grant risk:read
   patkp collect --config %s --review
   patkp report-issue --save %s
 
@@ -134,6 +147,54 @@ func runWithOutput(args []string, stdout io.Writer) (err error) {
 			}
 			return nil
 		}
+		if args[1] == "help" && len(args) == 3 && args[2] == "config" {
+			if code := collect.ConfigMain(context.Background(), []string{"--help"}, stdout, os.Stderr, collect.OSEnv()); code != 0 {
+				return exitStatus(code)
+			}
+			return nil
+		}
+		if args[1] == "help" && len(args) == 3 && args[2] == "sources" {
+			if code := collect.SourcesMain(context.Background(), []string{"--help"}, stdout, os.Stderr, collect.OSEnv()); code != 0 {
+				return exitStatus(code)
+			}
+			return nil
+		}
+		if args[1] == "help" && len(args) == 3 && args[2] == "risk" {
+			if code := collect.RiskMain(context.Background(), []string{"--help"}, stdout, os.Stderr, collect.OSEnv()); code != 0 {
+				return exitStatus(code)
+			}
+			return nil
+		}
+		if args[1] == "help" && len(args) == 3 && args[2] == "finding" {
+			if code := collect.FindingMain(context.Background(), []string{"--help"}, stdout, os.Stderr, collect.OSEnv()); code != 0 {
+				return exitStatus(code)
+			}
+			return nil
+		}
+		if args[1] == "help" && len(args) == 3 && args[2] == "packages" {
+			if code := collect.PackagesMain(context.Background(), []string{"--help"}, stdout, os.Stderr, collect.OSEnv()); code != 0 {
+				return exitStatus(code)
+			}
+			return nil
+		}
+		if args[1] == "help" && len(args) == 3 && args[2] == "verify" {
+			if code := collect.VerifyMain(context.Background(), []string{"--help"}, stdout, os.Stderr, collect.OSEnv()); code != 0 {
+				return exitStatus(code)
+			}
+			return nil
+		}
+		if args[1] == "help" && len(args) == 3 && args[2] == "triage" {
+			if code := collect.TriageMain(context.Background(), []string{"--help"}, stdout, os.Stderr, collect.OSEnv()); code != 0 {
+				return exitStatus(code)
+			}
+			return nil
+		}
+		if args[1] == "help" && len(args) == 3 && args[2] == "mcp" {
+			if code := mcp.Main(context.Background(), []string{"--help"}, os.Stdin, stdout, os.Stderr, collect.OSEnv()); code != 0 {
+				return exitStatus(code)
+			}
+			return nil
+		}
 		if strings.HasPrefix(args[1], "-") {
 			return errors.New("unknown flag; run 'patkp --help' for usage")
 		}
@@ -188,6 +249,70 @@ func runWithOutput(args []string, stdout io.Writer) (err error) {
 		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 		defer stop()
 		if code := collect.AuthMain(ctx, args[2:], stdout, os.Stderr, collect.OSEnv()); code != 0 {
+			return exitStatus(code)
+		}
+		return nil
+	}
+	if len(args) >= 2 && args[1] == "config" {
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+		defer stop()
+		if code := collect.ConfigMain(ctx, args[2:], stdout, os.Stderr, collect.OSEnv()); code != 0 {
+			return exitStatus(code)
+		}
+		return nil
+	}
+	if len(args) >= 2 && args[1] == "sources" {
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+		defer stop()
+		if code := collect.SourcesMain(ctx, args[2:], stdout, os.Stderr, collect.OSEnv()); code != 0 {
+			return exitStatus(code)
+		}
+		return nil
+	}
+	if len(args) >= 2 && args[1] == "risk" {
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+		defer stop()
+		if code := collect.RiskMain(ctx, args[2:], stdout, os.Stderr, collect.OSEnv()); code != 0 {
+			return exitStatus(code)
+		}
+		return nil
+	}
+	if len(args) >= 2 && args[1] == "finding" {
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+		defer stop()
+		if code := collect.FindingMain(ctx, args[2:], stdout, os.Stderr, collect.OSEnv()); code != 0 {
+			return exitStatus(code)
+		}
+		return nil
+	}
+	if len(args) >= 2 && args[1] == "packages" {
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+		defer stop()
+		if code := collect.PackagesMain(ctx, args[2:], stdout, os.Stderr, collect.OSEnv()); code != 0 {
+			return exitStatus(code)
+		}
+		return nil
+	}
+	if len(args) >= 2 && args[1] == "verify" {
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+		defer stop()
+		if code := collect.VerifyMain(ctx, args[2:], stdout, os.Stderr, collect.OSEnv()); code != 0 {
+			return exitStatus(code)
+		}
+		return nil
+	}
+	if len(args) >= 2 && args[1] == "triage" {
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+		defer stop()
+		if code := collect.TriageMain(ctx, args[2:], stdout, os.Stderr, collect.OSEnv()); code != 0 {
+			return exitStatus(code)
+		}
+		return nil
+	}
+	if len(args) >= 2 && args[1] == "mcp" {
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+		defer stop()
+		if code := mcp.Main(ctx, args[2:], os.Stdin, stdout, os.Stderr, collect.OSEnv()); code != 0 {
 			return exitStatus(code)
 		}
 		return nil

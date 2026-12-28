@@ -1809,10 +1809,18 @@ Flags:
   --full                        With --review, print outgoing JSON payloads byte-for-byte
   --ci                          CI mode: counts-only logs and bounded retries
   --output FORMAT               Output format: text or json (default text)
+  --json                        Shorthand for --output json
   --receipt FILE                Atomically write a machine-readable JSON receipt (mode 0600)
   --run-id UUID                 Explicit run UUID for idempotent retries
+  --wait                        Wait for PatchKeep evaluation and verify outcome after upload
+  --verify-action REF           Verify closure of a specific action reference (requires --wait)
+  --timeout DURATION            Maximum wait duration when --wait is set (default 300s)
+  --fail-on LIST                With --wait, fail (exit 10) on: urgent, exploited, malware, open, regression, unverified
+  --allow-partial               With --wait, accept partial evaluation coverage without failing
   --url ORIGIN                  Inbound HTTPS origin (default https://inbound.patkp.com)
-  --ca FILE                     Optional PEM CA bundle for Inbound
+  --api-url ORIGIN              Agent API HTTPS origin for --wait (default https://api.patkp.com)
+  --alert-url ORIGIN            Alert summary HTTPS origin fallback for --wait (default https://alert.patkp.com)
+  --ca FILE                     Optional PEM CA bundle
 ` + exitCodesHelpText)
 }
 
@@ -1925,11 +1933,19 @@ func runK8sSync(ctx context.Context, args []string, out, errOut io.Writer, env E
 		review                bool
 		full                  bool
 		ciMode                bool
+		jsonFlag              bool
 		outputRaw             string
 		receiptPath           string
 		runIDRaw              string
 		concurrency           int
+		wait                  bool
+		verifyAction          string
+		timeout               time.Duration
+		failOnFlags           list
+		allowPartial          bool
 		originURL             string
+		apiURL                string
+		alertURL              string
 		caFile                string
 	)
 	fs.StringVar(&kubeCtx, "context", "", "")
@@ -1966,11 +1982,19 @@ func runK8sSync(ctx context.Context, args []string, out, errOut io.Writer, env E
 	fs.BoolVar(&review, "review", false, "")
 	fs.BoolVar(&full, "full", false, "")
 	fs.BoolVar(&ciMode, "ci", false, "")
+	fs.BoolVar(&jsonFlag, "json", false, "")
 	fs.StringVar(&outputRaw, "output", "text", "")
 	fs.StringVar(&receiptPath, "receipt", "", "")
 	fs.StringVar(&runIDRaw, "run-id", "", "")
 	fs.IntVar(&concurrency, "concurrency", defaultBatchConcurrency, "")
-	fs.StringVar(&originURL, "url", defaultIngestOrigin, "")
+	fs.BoolVar(&wait, "wait", false, "")
+	fs.StringVar(&verifyAction, "verify-action", "", "")
+	fs.DurationVar(&timeout, "timeout", 300*time.Second, "")
+	fs.Var(&failOnFlags, "fail-on", "")
+	fs.BoolVar(&allowPartial, "allow-partial", false, "")
+	fs.StringVar(&originURL, "url", "", "")
+	fs.StringVar(&apiURL, "api-url", "", "")
+	fs.StringVar(&alertURL, "alert-url", "", "")
 	fs.StringVar(&caFile, "ca", "", "")
 
 	if err := fs.Parse(args); err != nil {
@@ -1985,7 +2009,7 @@ func runK8sSync(ctx context.Context, args []string, out, errOut io.Writer, env E
 		fmt.Fprintf(errOut, "k8s sync: %v\n", usageError(errors.New("invalid flags; run 'patkp k8s --help'"), err, args))
 		return ExitInvalidArgs
 	}
-	outputFmt, err := validateOutputFormat(outputRaw)
+	outputFmt, err := resolveJSONOutputFormat(jsonFlag, outputRaw)
 	if err != nil {
 		fmt.Fprintf(errOut, "k8s sync: %v\n", err)
 		return ExitInvalidArgs
@@ -2021,6 +2045,32 @@ func runK8sSync(ctx context.Context, args []string, out, errOut io.Writer, env E
 	if full && !review {
 		return failK8s(ExitInvalidArgs, "invalid_args", "--full requires --review", "", false)
 	}
+	if wait && review {
+		return failK8s(ExitInvalidArgs, "invalid_args", "--wait cannot be combined with --review", "", false)
+	}
+	if !wait && (strings.TrimSpace(verifyAction) != "" || len(failOnFlags) > 0 || allowPartial) {
+		return failK8s(ExitInvalidArgs, "invalid_args", "--verify-action, --fail-on, and --allow-partial require --wait", "", false)
+	}
+	if wait && timeout <= 0 {
+		return failK8s(ExitInvalidArgs, "invalid_args", "--timeout must be a positive duration", "", false)
+	}
+	failOn, err := ParseFailOnValues(failOnFlags)
+	if err != nil {
+		return failK8s(ExitInvalidArgs, "invalid_args", err.Error(), "", false)
+	}
+	urlSet := false
+	apiSet := false
+	alertSet := false
+	fs.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "url":
+			urlSet = true
+		case "api-url":
+			apiSet = true
+		case "alert-url":
+			alertSet = true
+		}
+	})
 	if resolveTemplateTags && noResolveTemplateTags {
 		return failK8s(ExitInvalidArgs, "invalid_args", "--resolve-template-tags and --no-resolve-template-tags are mutually exclusive", "", false)
 	}
@@ -2067,12 +2117,16 @@ func runK8sSync(ctx context.Context, args []string, out, errOut io.Writer, env E
 		if err != nil {
 			return failK8s(ExitInvalidArgs, "invalid_args", err.Error(), err.Error(), false)
 		}
-		origin, err := validateIngestOrigin(originURL)
+		origin, err := resolveOrigin(env, originURL, urlSet, "--url", "PATKP_INGEST_URL", defaultIngestOrigin)
 		if err != nil {
 			return failK8s(ExitInvalidArgs, "invalid_args", err.Error(), err.Error(), false)
 		}
-		var apiKey string
-		var client *http.Client
+		var (
+			apiKey     string
+			client     *http.Client
+			apiClient  *APIClient
+			verifyPlan VerifyPlan
+		)
 		if !review {
 			apiKey, err = readIngestAPIKey(env)
 			if err != nil {
@@ -2081,6 +2135,36 @@ func runK8sSync(ctx context.Context, args []string, out, errOut io.Writer, env E
 			client, err = newIngestClient(caFile)
 			if err != nil {
 				return failK8s(ExitInvalidArgs, "invalid_args", err.Error(), err.Error(), false)
+			}
+			if wait {
+				resolvedAPI, aerr := resolveOrigin(env, apiURL, apiSet, "--api-url", "PATKP_API_URL", defaultAPIOrigin)
+				if aerr != nil {
+					return failK8s(ExitInvalidArgs, "invalid_args", aerr.Error(), aerr.Error(), false)
+				}
+				resolvedAlert, lerr := resolveOrigin(env, alertURL, alertSet, "--alert-url", "PATKP_ALERT_URL", defaultAlertOrigin)
+				if lerr != nil {
+					return failK8s(ExitInvalidArgs, "invalid_args", lerr.Error(), lerr.Error(), false)
+				}
+				apiClient, aerr = NewAPIClient(env, APIClientOptions{
+					IngestOrigin: origin,
+					APIOrigin:    resolvedAPI,
+					AlertOrigin:  resolvedAlert,
+					CAFile:       caFile,
+				})
+				if aerr != nil {
+					code, ec, retryable := classifyExitCode(aerr)
+					return failK8s(code, ec, aerr.Error(), aerr.Error(), retryable)
+				}
+				verifyPlan, aerr = PreflightVerify(ctx, apiClient, VerifyOptions{
+					Action:       strings.TrimSpace(verifyAction),
+					Timeout:      timeout,
+					FailOn:       failOn,
+					AllowPartial: allowPartial,
+				})
+				if aerr != nil {
+					code, ec, retryable := classifyExitCode(aerr)
+					return failK8s(code, ec, aerr.Error(), aerr.Error(), retryable)
+				}
 			}
 		}
 		var privatePatterns []string
@@ -2118,6 +2202,13 @@ func runK8sSync(ctx context.Context, args []string, out, errOut io.Writer, env E
 			client:              client,
 			resolveTemplateTags: !noResolveTemplateTags,
 			concurrency:         concurrency,
+			wait:                wait,
+			verifyAction:        strings.TrimSpace(verifyAction),
+			timeout:             timeout,
+			failOn:              failOn,
+			allowPartial:        allowPartial,
+			apiClient:           apiClient,
+			verifyPlan:          verifyPlan,
 		}, out, errOut, env)
 	}
 	if concurrencySet {
@@ -2177,13 +2268,17 @@ func runK8sSync(ctx context.Context, args []string, out, errOut io.Writer, env E
 		return failK8s(ExitInvalidArgs, "invalid_args", err.Error(), "", false)
 	}
 
-	origin, err := validateIngestOrigin(originURL)
+	origin, err := resolveOrigin(env, originURL, urlSet, "--url", "PATKP_INGEST_URL", defaultIngestOrigin)
 	if err != nil {
 		return failK8s(ExitInvalidArgs, "invalid_args", err.Error(), "", false)
 	}
 
-	var apiKey string
-	var client *http.Client
+	var (
+		apiKey     string
+		client     *http.Client
+		apiClient  *APIClient
+		verifyPlan VerifyPlan
+	)
 	if !review {
 		apiKey, err = readIngestAPIKey(env)
 		if err != nil {
@@ -2192,6 +2287,36 @@ func runK8sSync(ctx context.Context, args []string, out, errOut io.Writer, env E
 		client, err = newIngestClient(caFile)
 		if err != nil {
 			return failK8s(ExitInvalidArgs, "invalid_args", err.Error(), "", false)
+		}
+		if wait {
+			resolvedAPI, aerr := resolveOrigin(env, apiURL, apiSet, "--api-url", "PATKP_API_URL", defaultAPIOrigin)
+			if aerr != nil {
+				return failK8s(ExitInvalidArgs, "invalid_args", aerr.Error(), "", false)
+			}
+			resolvedAlert, lerr := resolveOrigin(env, alertURL, alertSet, "--alert-url", "PATKP_ALERT_URL", defaultAlertOrigin)
+			if lerr != nil {
+				return failK8s(ExitInvalidArgs, "invalid_args", lerr.Error(), "", false)
+			}
+			apiClient, aerr = NewAPIClient(env, APIClientOptions{
+				IngestOrigin: origin,
+				APIOrigin:    resolvedAPI,
+				AlertOrigin:  resolvedAlert,
+				CAFile:       caFile,
+			})
+			if aerr != nil {
+				code, ec, retryable := classifyExitCode(aerr)
+				return failK8s(code, ec, aerr.Error(), aerr.Error(), retryable)
+			}
+			verifyPlan, aerr = PreflightVerify(ctx, apiClient, VerifyOptions{
+				Action:       strings.TrimSpace(verifyAction),
+				Timeout:      timeout,
+				FailOn:       failOn,
+				AllowPartial: allowPartial,
+			})
+			if aerr != nil {
+				code, ec, retryable := classifyExitCode(aerr)
+				return failK8s(code, ec, aerr.Error(), aerr.Error(), retryable)
+			}
 		}
 	}
 
@@ -2959,6 +3084,8 @@ func runK8sSync(ctx context.Context, args []string, out, errOut io.Writer, env E
 			r.IngestStatus = t0.IngestStatus
 			r.Components = t0.Components
 			r.InventoryDigest = t0.InventoryDigest
+			r.Verification = t0.Verification
+			r.Claim = t0.Claim
 		} else if syncedCount > 0 {
 			c := aggComponents
 			r.Components = &c
@@ -3051,7 +3178,75 @@ func runK8sSync(ctx context.Context, args []string, out, errOut io.Writer, env E
 		}
 		return emitReceipt(out, errOut, outputFmt, receiptPath, buildK8sReceipt("error", failCode, failErrCode, failErrMsg, failRetryable))
 	}
+	if wait && apiClient != nil {
+		vcode, vec, vmsg, vretry := verifyTargetReceipts(ctx, "k8s sync", apiClient, verifyPlan, targetReceipts, VerifyOptions{
+			Action:       strings.TrimSpace(verifyAction),
+			Wait:         true,
+			Timeout:      timeout,
+			FailOn:       failOn,
+			AllowPartial: allowPartial,
+		}, errOut)
+		if vcode != ExitSuccess {
+			return emitReceipt(out, errOut, outputFmt, receiptPath, buildK8sReceipt("error", vcode, vec, vmsg, vretry))
+		}
+	}
 	return emitReceipt(out, errOut, outputFmt, receiptPath, buildK8sReceipt("ok", ExitSuccess, "", "", false))
+}
+
+func verifyTargetReceipts(ctx context.Context, cmd string, apiClient *APIClient, plan VerifyPlan, targets []TargetReceipt, baseOpts VerifyOptions, errOut io.Writer) (int, string, string, bool) {
+	var (
+		failCode  = ExitSuccess
+		failEC    string
+		failMsg   string
+		failRetry bool
+	)
+	for i := range targets {
+		t := &targets[i]
+		if t.RunID == "" || (t.Status != "ok" && t.Status != "unresolved") {
+			continue
+		}
+		vopts := baseOpts
+		vopts.RunID = t.RunID
+		vopts.ExternalKey = t.Target
+		outcome, err := ExecuteVerify(ctx, apiClient, plan, vopts)
+		if err != nil {
+			code, ec, retryable := classifyExitCode(err)
+			msg := err.Error()
+			fmt.Fprintf(errOut, "%s: verification failed for %s: %s\n", cmd, t.Target, msg)
+			t.Status = "error"
+			t.ErrorCode = ec
+			t.ErrorMessage = msg
+			t.Retryable = retryable
+			if failCode == ExitSuccess || code == ExitVerificationFailed {
+				failCode, failEC, failMsg, failRetry = code, ec, msg, retryable
+			}
+			continue
+		}
+		t.Verification = outcome.RunVerification
+		t.Claim = outcome.Claim
+		if outcome.Pending {
+			fmt.Fprintf(errOut, "%s: %s; resume without re-uploading:\n  %s\n", cmd, outcome.Reason, outcome.ResumeCommand)
+			t.Status = "error"
+			t.ErrorCode = "verification_timeout"
+			t.ErrorMessage = outcome.Reason
+			t.Retryable = true
+			if failCode == ExitSuccess {
+				failCode, failEC, failMsg, failRetry = ExitRetryable, "verification_timeout", outcome.Reason, true
+			}
+			continue
+		}
+		if !outcome.Passed {
+			fmt.Fprintf(errOut, "%s: verification failed for %s: %s\n", cmd, t.Target, outcome.Reason)
+			t.Status = "error"
+			t.ErrorCode = "verification_failed"
+			t.ErrorMessage = outcome.Reason
+			t.Retryable = false
+			if failCode == ExitSuccess || outcome.ExitCode == ExitVerificationFailed {
+				failCode, failEC, failMsg, failRetry = outcome.ExitCode, "verification_failed", outcome.Reason, false
+			}
+		}
+	}
+	return failCode, failEC, failMsg, failRetry
 }
 
 // PushMain implements `patkp push ...`.
@@ -3079,10 +3274,18 @@ func PushMain(ctx context.Context, args []string, out, errOut io.Writer, env Env
 		review        bool
 		full          bool
 		ciMode        bool
+		jsonFlag      bool
 		outputRaw     string
 		receiptPath   string
 		runIDRaw      string
+		wait          bool
+		verifyAction  string
+		timeout       time.Duration
+		failOnFlags   list
+		allowPartial  bool
 		originURL     string
+		apiURL        string
+		alertURL      string
 		caFile        string
 	)
 	fs.StringVar(&name, "name", "", "")
@@ -3105,10 +3308,18 @@ func PushMain(ctx context.Context, args []string, out, errOut io.Writer, env Env
 	fs.BoolVar(&review, "review", false, "")
 	fs.BoolVar(&full, "full", false, "")
 	fs.BoolVar(&ciMode, "ci", false, "")
+	fs.BoolVar(&jsonFlag, "json", false, "")
 	fs.StringVar(&outputRaw, "output", "text", "")
 	fs.StringVar(&receiptPath, "receipt", "", "")
 	fs.StringVar(&runIDRaw, "run-id", "", "")
-	fs.StringVar(&originURL, "url", defaultIngestOrigin, "")
+	fs.BoolVar(&wait, "wait", false, "")
+	fs.StringVar(&verifyAction, "verify-action", "", "")
+	fs.DurationVar(&timeout, "timeout", 300*time.Second, "")
+	fs.Var(&failOnFlags, "fail-on", "")
+	fs.BoolVar(&allowPartial, "allow-partial", false, "")
+	fs.StringVar(&originURL, "url", "", "")
+	fs.StringVar(&apiURL, "api-url", "", "")
+	fs.StringVar(&alertURL, "alert-url", "", "")
 	fs.StringVar(&caFile, "ca", "", "")
 
 	if err := fs.Parse(args); err != nil {
@@ -3123,7 +3334,7 @@ func PushMain(ctx context.Context, args []string, out, errOut io.Writer, env Env
 		fmt.Fprintf(errOut, "push: %v\n", usageError(errors.New("invalid flags; run 'patkp push --help'"), err, args))
 		return ExitInvalidArgs
 	}
-	outputFmt, err := validateOutputFormat(outputRaw)
+	outputFmt, err := resolveJSONOutputFormat(jsonFlag, outputRaw)
 	if err != nil {
 		fmt.Fprintf(errOut, "push: %v\n", err)
 		return ExitInvalidArgs
@@ -3173,10 +3384,33 @@ func PushMain(ctx context.Context, args []string, out, errOut io.Writer, env Env
 	if full && !review {
 		return failPush(ExitInvalidArgs, "invalid_args", "--full requires --review", "", false)
 	}
+	if wait && review {
+		return failPush(ExitInvalidArgs, "invalid_args", "--wait cannot be combined with --review", "", false)
+	}
+	if !wait && (strings.TrimSpace(verifyAction) != "" || len(failOnFlags) > 0 || allowPartial) {
+		return failPush(ExitInvalidArgs, "invalid_args", "--verify-action, --fail-on, and --allow-partial require --wait", "", false)
+	}
+	if wait && timeout <= 0 {
+		return failPush(ExitInvalidArgs, "invalid_args", "--timeout must be a positive duration", "", false)
+	}
+	failOn, err := ParseFailOnValues(failOnFlags)
+	if err != nil {
+		return failPush(ExitInvalidArgs, "invalid_args", err.Error(), "", false)
+	}
 	maxDepthSet := false
+	urlSet := false
+	apiSet := false
+	alertSet := false
 	fs.Visit(func(f *flag.Flag) {
-		if f.Name == "max-depth" {
+		switch f.Name {
+		case "max-depth":
 			maxDepthSet = true
+		case "url":
+			urlSet = true
+		case "api-url":
+			apiSet = true
+		case "alert-url":
+			alertSet = true
 		}
 	})
 	if maxDepthSet && maxDepth <= 0 {
@@ -3229,13 +3463,17 @@ func PushMain(ctx context.Context, args []string, out, errOut io.Writer, env Env
 	if err != nil {
 		return failPush(ExitInvalidArgs, "invalid_args", err.Error(), "", false)
 	}
-	origin, err := validateIngestOrigin(originURL)
+	origin, err := resolveOrigin(env, originURL, urlSet, "--url", "PATKP_INGEST_URL", defaultIngestOrigin)
 	if err != nil {
 		return failPush(ExitInvalidArgs, "invalid_args", err.Error(), "", false)
 	}
 
-	var apiKey string
-	var client *http.Client
+	var (
+		apiKey     string
+		client     *http.Client
+		apiClient  *APIClient
+		verifyPlan VerifyPlan
+	)
 	if !review {
 		apiKey, err = readIngestAPIKey(env)
 		if err != nil {
@@ -3244,6 +3482,36 @@ func PushMain(ctx context.Context, args []string, out, errOut io.Writer, env Env
 		client, err = newIngestClient(caFile)
 		if err != nil {
 			return failPush(ExitInvalidArgs, "invalid_args", err.Error(), "", false)
+		}
+		if wait {
+			resolvedAPI, aerr := resolveOrigin(env, apiURL, apiSet, "--api-url", "PATKP_API_URL", defaultAPIOrigin)
+			if aerr != nil {
+				return failPush(ExitInvalidArgs, "invalid_args", aerr.Error(), "", false)
+			}
+			resolvedAlert, lerr := resolveOrigin(env, alertURL, alertSet, "--alert-url", "PATKP_ALERT_URL", defaultAlertOrigin)
+			if lerr != nil {
+				return failPush(ExitInvalidArgs, "invalid_args", lerr.Error(), "", false)
+			}
+			apiClient, aerr = NewAPIClient(env, APIClientOptions{
+				IngestOrigin: origin,
+				APIOrigin:    resolvedAPI,
+				AlertOrigin:  resolvedAlert,
+				CAFile:       caFile,
+			})
+			if aerr != nil {
+				code, ec, retryable := classifyExitCode(aerr)
+				return failPush(code, ec, aerr.Error(), aerr.Error(), retryable)
+			}
+			verifyPlan, aerr = PreflightVerify(ctx, apiClient, VerifyOptions{
+				Action:       strings.TrimSpace(verifyAction),
+				Timeout:      timeout,
+				FailOn:       failOn,
+				AllowPartial: allowPartial,
+			})
+			if aerr != nil {
+				code, ec, retryable := classifyExitCode(aerr)
+				return failPush(code, ec, aerr.Error(), aerr.Error(), retryable)
+			}
 		}
 	}
 
@@ -3434,7 +3702,7 @@ func PushMain(ctx context.Context, args []string, out, errOut io.Writer, env Env
 			fmt.Fprintf(out, "Uploaded %d package(s) (%d omitted) for %s.\n", len(merged.Rows), merged.Omitted, label)
 		}
 	}
-	return emitReceipt(out, errOut, outputFmt, receiptPath, Receipt{
+	rec := Receipt{
 		Schema:          ReceiptSchemaVersion,
 		Command:         "push",
 		Status:          "ok",
@@ -3447,7 +3715,59 @@ func PushMain(ctx context.Context, args []string, out, errOut io.Writer, env Env
 		InventoryDigest: invDigest,
 		Retryable:       false,
 		ExitCode:        ExitSuccess,
-	})
+	}
+	if wait && apiClient != nil {
+		outcome, verr := ExecuteVerify(ctx, apiClient, verifyPlan, VerifyOptions{
+			RunID:        runID,
+			ExternalKey:  extKey,
+			Action:       strings.TrimSpace(verifyAction),
+			Wait:         true,
+			Timeout:      timeout,
+			FailOn:       failOn,
+			AllowPartial: allowPartial,
+		})
+		if verr != nil {
+			code, ec, retryable := classifyExitCode(verr)
+			msg := verr.Error()
+			fmt.Fprintf(errOut, "push: verification failed: %s\n", msg)
+			rec.Status = "error"
+			rec.ExitCode = code
+			rec.ErrorCode = ec
+			rec.ErrorMessage = msg
+			rec.Retryable = retryable
+			return emitReceipt(out, errOut, outputFmt, receiptPath, rec)
+		}
+		rec.Verification = outcome.RunVerification
+		rec.Claim = outcome.Claim
+		if outcome.Pending {
+			fmt.Fprintf(errOut, "push: %s; resume without re-uploading:\n  %s\n", outcome.Reason, outcome.ResumeCommand)
+			rec.Status = "error"
+			rec.ExitCode = ExitRetryable
+			rec.ErrorCode = "verification_timeout"
+			rec.ErrorMessage = outcome.Reason
+			rec.Retryable = true
+			return emitReceipt(out, errOut, outputFmt, receiptPath, rec)
+		}
+		if !outcome.Passed {
+			fmt.Fprintf(errOut, "push: verification failed: %s\n", outcome.Reason)
+			rec.Status = "error"
+			rec.ExitCode = outcome.ExitCode
+			rec.ErrorCode = "verification_failed"
+			rec.ErrorMessage = outcome.Reason
+			rec.Retryable = false
+			return emitReceipt(out, errOut, outputFmt, receiptPath, rec)
+		}
+		if outputFmt != "json" {
+			if outcome.RunVerification != nil {
+				fmt.Fprintf(out, "Verification: verdict=%s (urgent=%d, open=%d)\n",
+					outcome.RunVerification.Verdict, outcome.RunVerification.Summary.Urgent, outcome.RunVerification.Summary.Open)
+			} else if outcome.Claim != nil && outcome.Claim.Summary != nil {
+				fmt.Fprintf(out, "Verification: state=%s (urgent=%d, open=%d)\n",
+					outcome.Claim.State, outcome.Claim.Summary.Urgent, outcome.Claim.Summary.Open)
+			}
+		}
+	}
+	return emitReceipt(out, errOut, outputFmt, receiptPath, rec)
 }
 
 func writePushHelp(w io.Writer) {
@@ -3482,10 +3802,18 @@ Flags:
   --full                  With --review, print outgoing JSON payloads byte-for-byte
   --ci                    CI mode: counts-only logs and bounded retries
   --output FORMAT         Output format: text or json (default text)
+  --json                  Shorthand for --output json
   --receipt FILE          Atomically write a machine-readable JSON receipt (mode 0600)
   --run-id UUID           Explicit run UUID for idempotent retries
+  --wait                  Wait for PatchKeep evaluation and verify outcome after upload
+  --verify-action REF     Verify closure of a specific action reference (requires --wait)
+  --timeout DURATION      Maximum wait duration when --wait is set (default 300s)
+  --fail-on LIST          With --wait, fail (exit 10) on: urgent, exploited, malware, open, regression, unverified
+  --allow-partial         With --wait, accept partial evaluation coverage without failing
   --url ORIGIN            Inbound HTTPS origin (default https://inbound.patkp.com)
-  --ca FILE               Optional PEM CA bundle for Inbound
+  --api-url ORIGIN        Agent API HTTPS origin for --wait (default https://api.patkp.com)
+  --alert-url ORIGIN      Alert summary HTTPS origin fallback for --wait (default https://alert.patkp.com)
+  --ca FILE               Optional PEM CA bundle
 `+exitCodesHelpText)
 }
 

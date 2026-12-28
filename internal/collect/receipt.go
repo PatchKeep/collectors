@@ -15,12 +15,13 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/PatchKeep/collectors/internal/agentwire"
 	"github.com/PatchKeep/collectors/internal/container"
 	eco "github.com/PatchKeep/collectors/internal/ecosystem"
 	"github.com/PatchKeep/collectors/internal/k8s"
 )
 
-// Documented CLI exit codes shared by push, k8s sync, doctor, privacy, and auth.
+// Documented CLI exit codes shared by push, k8s sync, verify, doctor, privacy, and auth.
 const (
 	ExitSuccess             = 0
 	ExitError               = 1
@@ -32,6 +33,7 @@ const (
 	ExitWorkloadUnavailable = 7
 	ExitPrivacyViolation    = 8
 	ExitConflict            = 9
+	ExitVerificationFailed  = 10
 )
 
 // ReceiptSchemaVersion identifies the versioned machine-readable receipt format.
@@ -49,6 +51,7 @@ Exit codes:
   7  Workload unavailable (no running pods or unresolved rollout/digest)
   8  Privacy policy violation (--strict-held or missing GOPRIVATE pattern)
   9  Conflict or superseded resource (HTTP 409 non-retryable)
+  10 Verification failed (action still open, regression, drop flagged, unverified fix, or --fail-on threshold breached)
 `
 
 var (
@@ -87,8 +90,10 @@ type TargetReceipt struct {
 	Coverage        string             `json:"coverage,omitempty"`
 	InventoryDigest string             `json:"inventory_digest,omitempty"`
 	Retryable       bool               `json:"retryable,omitempty"`
-	ErrorCode       string             `json:"error_code,omitempty"`
-	ErrorMessage    string             `json:"error_message,omitempty"`
+	ErrorCode       string                             `json:"error_code,omitempty"`
+	ErrorMessage    string                             `json:"error_message,omitempty"`
+	Verification    *agentwire.RunVerificationResponse `json:"verification,omitempty"`
+	Claim           *agentwire.ClaimStatusResponse     `json:"claim,omitempty"`
 }
 
 // Receipt is the versioned machine-readable summary emitted via --output json
@@ -107,9 +112,11 @@ type Receipt struct {
 	InventoryDigest string             `json:"inventory_digest,omitempty"`
 	Retryable       bool               `json:"retryable"`
 	ExitCode        int                `json:"exit_code"`
-	ErrorCode       string             `json:"error_code,omitempty"`
-	ErrorMessage    string             `json:"error_message,omitempty"`
-	Targets         []TargetReceipt    `json:"targets,omitempty"`
+	ErrorCode       string                             `json:"error_code,omitempty"`
+	ErrorMessage    string                             `json:"error_message,omitempty"`
+	Verification    *agentwire.RunVerificationResponse `json:"verification,omitempty"`
+	Claim           *agentwire.ClaimStatusResponse     `json:"claim,omitempty"`
+	Targets         []TargetReceipt                    `json:"targets,omitempty"`
 }
 
 var (
@@ -233,6 +240,13 @@ func classifyExitCode(err error) (code int, errCode string, retryable bool) {
 	}
 	if errors.Is(err, container.ErrRegistryAuth) {
 		return ExitAuthFailure, "registry_auth_failed", false
+	}
+	if errors.Is(err, errVerificationFailed) {
+		return ExitVerificationFailed, "verification_failed", false
+	}
+	var ae *APIError
+	if errors.As(err, &ae) {
+		return ae.ExitCode(), ae.ErrorCode(), ae.Retryable()
 	}
 	var se *ingestStatusError
 	if errors.As(err, &se) {

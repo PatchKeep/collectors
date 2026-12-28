@@ -15,7 +15,9 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
+	"github.com/PatchKeep/collectors/internal/agentwire"
 	eco "github.com/PatchKeep/collectors/internal/ecosystem"
 	"github.com/PatchKeep/collectors/internal/k8s"
 	"github.com/PatchKeep/collectors/internal/reportwire"
@@ -186,14 +188,19 @@ func writeAuthHelp(w io.Writer) {
 	fmt.Fprint(w, `patkp auth test - verify PATKP_API_KEY against PatchKeep without uploading an inventory
 
 Usage:
-  patkp auth test [--url ORIGIN] [--ca FILE] [--output text|json]
+  patkp auth test [--require-grant GRANT]... [--api-url ORIGIN] [--url ORIGIN] [--ca FILE] [--json]
 
 Environment:
   PATKP_API_KEY         Project or source API key (pk_api_...); fallback: PATCHKEEP_API_KEY
+  PATKP_API_URL         Agent API HTTPS origin (default https://api.patkp.com)
+  PATKP_INGEST_URL      Inbound HTTPS origin fallback (default https://inbound.patkp.com)
 
 Flags:
-  --url ORIGIN          Inbound HTTPS origin (default https://inbound.patkp.com)
-  --ca FILE             Optional PEM CA bundle for Inbound
+  --require-grant GRANT Require specific grant(s), repeatable or comma-separated (exits 5 if missing)
+  --api-url ORIGIN      Agent API HTTPS origin (default https://api.patkp.com)
+  --url ORIGIN          Inbound HTTPS origin fallback (default https://inbound.patkp.com)
+  --ca FILE             Optional PEM CA bundle
+  --json                Emit machine-readable JSON output
   --output FORMAT       Output format: text or json (default text)
 `+exitCodesHelpText)
 }
@@ -202,13 +209,19 @@ func runAuthTest(ctx context.Context, args []string, out, errOut io.Writer, env 
 	fs := flag.NewFlagSet("auth test", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var (
-		originURL string
-		caFile    string
-		outputRaw string
+		apiURL        string
+		originURL     string
+		caFile        string
+		jsonFlag      bool
+		outputRaw     string
+		requireGrants list
 	)
-	fs.StringVar(&originURL, "url", defaultIngestOrigin, "")
+	fs.StringVar(&apiURL, "api-url", "", "")
+	fs.StringVar(&originURL, "url", "", "")
 	fs.StringVar(&caFile, "ca", "", "")
+	fs.BoolVar(&jsonFlag, "json", false, "")
 	fs.StringVar(&outputRaw, "output", "text", "")
+	fs.Var(&requireGrants, "require-grant", "")
 
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -226,12 +239,12 @@ func runAuthTest(ctx context.Context, args []string, out, errOut io.Writer, env 
 		fmt.Fprintln(errOut, "auth test: unexpected positional arguments; run 'patkp auth --help'")
 		return ExitInvalidArgs
 	}
-	outputFmt, err := validateOutputFormat(outputRaw)
+	outputFmt, err := resolveJSONOutputFormat(jsonFlag, outputRaw)
 	if err != nil {
 		fmt.Fprintf(errOut, "auth test: %v\n", err)
 		return ExitInvalidArgs
 	}
-	origin, err := validateIngestOrigin(originURL)
+	reqGrants, err := ParseRequiredGrants(requireGrants)
 	if err != nil {
 		rep := AuthTestReport{
 			Schema:       authTestSchemaVersion,
@@ -244,9 +257,147 @@ func runAuthTest(ctx context.Context, args []string, out, errOut io.Writer, env 
 		return emitAuthTestReport(out, errOut, outputFmt, rep)
 	}
 
-	rep := performAuthCheck(ctx, origin, caFile, env)
+	var apiSet, urlSet bool
+	fs.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "api-url":
+			apiSet = true
+		case "url":
+			urlSet = true
+		}
+	})
+	_, apiEnvSet := lookupEnv(env, "PATKP_API_URL")
+
+	resolvedAPI, err := resolveOrigin(env, apiURL, apiSet, "--api-url", "PATKP_API_URL", defaultAPIOrigin)
+	if err != nil {
+		rep := AuthTestReport{
+			Schema:       authTestSchemaVersion,
+			Status:       "error",
+			OK:           false,
+			ExitCode:     ExitInvalidArgs,
+			ErrorCode:    "invalid_args",
+			ErrorMessage: err.Error(),
+		}
+		return emitAuthTestReport(out, errOut, outputFmt, rep)
+	}
+	resolvedIngest, err := resolveOrigin(env, originURL, urlSet, "--url", "PATKP_INGEST_URL", defaultIngestOrigin)
+	if err != nil {
+		rep := AuthTestReport{
+			Schema:       authTestSchemaVersion,
+			Status:       "error",
+			OK:           false,
+			ExitCode:     ExitInvalidArgs,
+			ErrorCode:    "invalid_args",
+			ErrorMessage: err.Error(),
+		}
+		return emitAuthTestReport(out, errOut, outputFmt, rep)
+	}
+
+	var rep AuthTestReport
+	if urlSet && !apiSet && !apiEnvSet {
+		// Explicit --url without --api-url: query POST /v1/ingest/check directly.
+		rep = performAuthCheck(ctx, resolvedIngest, caFile, env)
+	} else {
+		// Default or explicit --api-url: query GET /v1/key/self first, falling back to
+		// POST /v1/ingest/check when api-url is unreachable or unavailable (never on 401/403).
+		rep = performKeySelfCheck(ctx, resolvedAPI, caFile, env)
+		if !rep.OK && rep.ExitCode != ExitAuthFailure && rep.ExitCode != ExitAuthzFailure && rep.ExitCode != ExitInvalidArgs {
+			if !apiSet || urlSet {
+				fallback := performAuthCheck(ctx, resolvedIngest, caFile, env)
+				if fallback.OK || fallback.ExitCode == ExitAuthFailure || fallback.ExitCode == ExitAuthzFailure {
+					rep = fallback
+				}
+			}
+		}
+	}
+
+	if rep.OK && len(reqGrants) > 0 {
+		have := make(map[string]bool, len(rep.Grants))
+		for _, g := range rep.Grants {
+			have[g] = true
+		}
+		var missing []string
+		for _, rg := range reqGrants {
+			if !have[string(rg)] {
+				missing = append(missing, string(rg))
+			}
+		}
+		if len(missing) > 0 {
+			rep.OK = false
+			rep.Status = "error"
+			rep.ExitCode = ExitAuthzFailure
+			rep.ErrorCode = "missing_grant"
+			rep.ErrorMessage = fmt.Sprintf("API key is missing required grant(s): %s", strings.Join(missing, ", "))
+		}
+	}
+
 	rep.Schema = authTestSchemaVersion
 	return emitAuthTestReport(out, errOut, outputFmt, rep)
+}
+
+func performKeySelfCheck(ctx context.Context, apiOrigin, caFile string, env Env) AuthTestReport {
+	client, err := NewAPIClient(env, APIClientOptions{APIOrigin: apiOrigin, CAFile: caFile})
+	if err != nil {
+		return AuthTestReport{
+			Status:       "error",
+			OK:           false,
+			ExitCode:     ExitInvalidArgs,
+			ErrorCode:    "invalid_api_key",
+			ErrorMessage: err.Error(),
+		}
+	}
+	ks, err := client.KeySelf(ctx)
+	if err != nil {
+		code, ec, retryable := classifyExitCode(err)
+		httpStatus := 0
+		var ae *APIError
+		if errors.As(err, &ae) {
+			httpStatus = ae.HTTPCode
+		}
+		msg := err.Error()
+		if !errors.As(err, &ae) {
+			msg = describeIngestError(err, ingestErrTargeted)
+		}
+		return AuthTestReport{
+			Status:       "error",
+			OK:           false,
+			HTTPStatus:   httpStatus,
+			Retryable:    retryable,
+			ExitCode:     code,
+			ErrorCode:    ec,
+			ErrorMessage: msg,
+		}
+	}
+	return keySelfToAuthReport(ks)
+}
+
+func keySelfToAuthReport(ks *agentwire.KeySelfResponse) AuthTestReport {
+	grants := make([]string, 0, len(ks.Grants))
+	for _, g := range ks.Grants {
+		s := strings.TrimSpace(string(g))
+		if s != "" && len(s) <= 32 && !hasASCIIControlChars(s) {
+			grants = append(grants, s)
+		}
+	}
+	targetSID := ""
+	if ks.TargetSourceID != nil {
+		targetSID = strings.TrimSpace(*ks.TargetSourceID)
+	}
+	expiresAt := ""
+	if ks.ExpiresAt != nil {
+		expiresAt = ks.ExpiresAt.UTC().Format(time.RFC3339)
+	}
+	return AuthTestReport{
+		Status:         "ok",
+		OK:             true,
+		KeyPrefix:      strings.TrimSpace(ks.KeyPrefix),
+		ScopeKind:      sanitizeIngestStatusHeader(ks.ScopeKind),
+		TargetSourceID: targetSID,
+		Grants:         grants,
+		ExpiresAt:      expiresAt,
+		HTTPStatus:     http.StatusOK,
+		ExitCode:       ExitSuccess,
+	}
 }
 
 func emitAuthTestReport(out, errOut io.Writer, outputFmt string, rep AuthTestReport) int {
@@ -263,6 +414,9 @@ func emitAuthTestReport(out, errOut io.Writer, outputFmt string, rep AuthTestRep
 		}
 		if rep.ScopeKind != "" {
 			fmt.Fprintf(out, "  scope_kind: %s\n", rep.ScopeKind)
+		}
+		if rep.TargetSourceID != "" {
+			fmt.Fprintf(out, "  target_source_id: %s\n", rep.TargetSourceID)
 		}
 		if len(rep.Grants) > 0 {
 			fmt.Fprintf(out, "  grants: %s\n", strings.Join(rep.Grants, ", "))

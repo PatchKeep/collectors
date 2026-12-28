@@ -12,8 +12,8 @@ ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = "source-manifest.json"
 MODULE = "github.com/PatchKeep/collectors"
 TARGETS = ["darwin/amd64", "darwin/arm64", "linux/amd64", "linux/arm64", "windows/amd64"]
-ALLOWED = {"cmd/patkp", "internal/collect", "internal/container", "internal/k8s",
-           "internal/reportwire", "internal/diagwire", "internal/ecosystem", "scripts"}
+ALLOWED = {"cmd/patkp", "internal/agentwire", "internal/collect", "internal/container", "internal/k8s",
+           "internal/mcp", "internal/reportwire", "internal/diagwire", "internal/ecosystem", "scripts"}
 
 
 def entry(data, mode):

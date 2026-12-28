@@ -9,7 +9,7 @@
   },
   "README.md": {
     "mode": "100644",
-    "sha256": "6e2c4da568b3ee43b9d2fe792bf291dcc89b1ebd63f66a165624fb3318724edf"
+    "sha256": "2234bd2897abb6da67415eb804e6982a4879fe2f54687c81a159dc63fca1ec23"
   },
   "SECURITY.md": {
     "mode": "100644",
@@ -17,11 +17,11 @@
   },
   "cmd/patkp/main.go": {
     "mode": "100644",
-    "sha256": "f97351b3c63fa60e876304a9cda34aefe4fe0e7d684f6edd2f22d510df05f460"
+    "sha256": "0d312f7dde2307d438b323aedd7bd152c0be2d58a0e2e369eaa49e9f1c2c95ca"
   },
   "cmd/patkp/main_test.go": {
     "mode": "100644",
-    "sha256": "ba2b66b42859aeea2ec43469b100325d84da29ea1b27520d2d8431f3e57fcac9"
+    "sha256": "e384de61b8601e67c2d41107d6c732884031de83bc9d64ce666e919a0a0a8f55"
   },
   "collector-rust/.gitignore": {
     "mode": "100644",
@@ -215,9 +215,29 @@
     "mode": "100644",
     "sha256": "0b0cba1e52623545f38b364ea7c2edc2062ca0f265a92192fcb7b5b7ca4a8f09"
   },
+  "internal/agentwire/wire.go": {
+    "mode": "100644",
+    "sha256": "975a6a5c071a15b91e53d9fa622ab1ab5eb06921d22f309a6c7240c69acf5fd1"
+  },
+  "internal/agentwire/wire_test.go": {
+    "mode": "100644",
+    "sha256": "051f1bbfec03f57076d3e23ac4dd9acd7689293fffbdf98b76c451e86f724f91"
+  },
   "internal/collect/adr0095_test.go": {
     "mode": "100644",
     "sha256": "707d6550d261af3225fdf1f51f700faef381653ec736d5f7c5e201e9528f8192"
+  },
+  "internal/collect/agent_cli.go": {
+    "mode": "100644",
+    "sha256": "21b5c391fd7af47b624af599adf443f565c75a58649eeec4cc43a9113ae8b394"
+  },
+  "internal/collect/agent_cli_test.go": {
+    "mode": "100644",
+    "sha256": "f34fff899d830db5de054f4f84de515e3776cb0155cc0a86f25c5e57d79a806e"
+  },
+  "internal/collect/api_client.go": {
+    "mode": "100644",
+    "sha256": "c6e953ac20e3a78c7e822a30212df738d8d2ce05beff67dd4d48b691fba6a80a"
   },
   "internal/collect/cli_ux_test.go": {
     "mode": "100644",
@@ -281,7 +301,7 @@
   },
   "internal/collect/doctor.go": {
     "mode": "100644",
-    "sha256": "c895f278fc6374f65d24c8c8b5b78cea3826ac28f9bafdb53e61b8f743dbf443"
+    "sha256": "49d3b08adb04afeda93cbe504f7be8c8df1d3a1b33576a44e4a0fa86ea894e6c"
   },
   "internal/collect/ecosystems_test.go": {
     "mode": "100644",
@@ -333,7 +353,7 @@
   },
   "internal/collect/ingest_cli.go": {
     "mode": "100644",
-    "sha256": "634b374e87788bc8e87e9a1e10230a03178a9a5b7a95ff3e633c7884fef14ef2"
+    "sha256": "a87096cce51b8a385d45f4bdc6c671285e290fb6197169c33a06d97c5c09e425"
   },
   "internal/collect/ingest_cli_test.go": {
     "mode": "100644",
@@ -365,7 +385,7 @@
   },
   "internal/collect/k8s_manifest.go": {
     "mode": "100644",
-    "sha256": "c842e90d30af84a83cb8b65bfcc5f8a9354e8ad0866a56946f3d03234b0ac866"
+    "sha256": "37581d4a98b371f11593a721cbf77e2f353e165c7be884128c660c821e3944b2"
   },
   "internal/collect/k8s_manifest_test.go": {
     "mode": "100644",
@@ -477,7 +497,7 @@
   },
   "internal/collect/receipt.go": {
     "mode": "100644",
-    "sha256": "50fbe2a965159ac7f06f8f7348d5d80d7fd888cd9945c93c8e061fca8dd36299"
+    "sha256": "5cb7ff7496216208447d855159916ee6c7ea4ddf0dd8f8bf45f486a5a6d2eb7c"
   },
   "internal/collect/repo_defaults_test.go": {
     "mode": "100644",
@@ -723,6 +743,14 @@
     "mode": "100644",
     "sha256": "3db052bbd75e59e4a59294b367bd91769a078b64acb11635b218a1fe64956956"
   },
+  "internal/mcp/server.go": {
+    "mode": "100644",
+    "sha256": "ccda70869e97c41ceeef23904b48565b450f9b5cee91c5d149d5a63f93466a2e"
+  },
+  "internal/mcp/server_test.go": {
+    "mode": "100644",
+    "sha256": "cdae5deff564992c88bea5baca98375ad14ae3eb53a15bfb4ca5b11cf72de4a5"
+  },
   "internal/reportwire/placement.go": {
     "mode": "100644",
     "sha256": "56ef16d5782aa2fd35c4e1774057e74d151c2aeb88b80b3f37f9bbe4eddbd91d"
@@ -737,7 +765,7 @@
   },
   "scripts/audit-source.py": {
     "mode": "100644",
-    "sha256": "be024f8ba6bac5e77456d2684ea26bb7e76b193c50b2e3f0a14a068363f29574"
+    "sha256": "eb06fdca758c031b665595ee0dc684de4f458fdaa3bc91f223a548d2f3a7b928"
   },
   "scripts/embed.go": {
     "mode": "100644",

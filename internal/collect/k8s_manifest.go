@@ -501,6 +501,13 @@ type k8sBatchConfig struct {
 	client              *http.Client
 	resolveTemplateTags bool
 	concurrency         int
+	wait                bool
+	verifyAction        string
+	timeout             time.Duration
+	failOn              FailOnSet
+	allowPartial        bool
+	apiClient           *APIClient
+	verifyPlan          VerifyPlan
 }
 
 type cachedManifestSource struct {
@@ -1311,6 +1318,8 @@ func runK8sSyncManifest(ctx context.Context, cfg k8sBatchConfig, out, errOut io.
 			rec.Components = t0.Components
 			rec.Coverage = t0.Coverage
 			rec.InventoryDigest = t0.InventoryDigest
+			rec.Verification = t0.Verification
+			rec.Claim = t0.Claim
 		} else if syncedCount > 0 {
 			c := aggComponents
 			rec.Components = &c
@@ -1348,6 +1357,18 @@ func runK8sSyncManifest(ctx context.Context, cfg k8sBatchConfig, out, errOut io.
 			failErrCode = "error"
 		}
 		return emitReceipt(out, errOut, cfg.outputFmt, cfg.receiptPath, buildBatchReceipt("error", failCode, failErrCode, failErrMsg, failRetryable))
+	}
+	if cfg.wait && cfg.apiClient != nil {
+		vcode, vec, vmsg, vretry := verifyTargetReceipts(ctx, "k8s sync", cfg.apiClient, cfg.verifyPlan, targetReceipts, VerifyOptions{
+			Action:       cfg.verifyAction,
+			Wait:         true,
+			Timeout:      cfg.timeout,
+			FailOn:       cfg.failOn,
+			AllowPartial: cfg.allowPartial,
+		}, errOut)
+		if vcode != ExitSuccess {
+			return emitReceipt(out, errOut, cfg.outputFmt, cfg.receiptPath, buildBatchReceipt("error", vcode, vec, vmsg, vretry))
+		}
 	}
 	return emitReceipt(out, errOut, cfg.outputFmt, cfg.receiptPath, buildBatchReceipt("ok", ExitSuccess, "", "", false))
 }

@@ -38,6 +38,20 @@ GOWORK=off GOPROXY=off CGO_ENABLED=0 go build -trimpath -buildvcs=false -o build
 
 Run `./build/patkp` in a terminal to pair a source in seconds. If you already have a source configuration, inspect the exact payload locally with `./build/patkp collect --config SOURCE.json --review --full`. Treat `--review` output as private: it can show local names that are stripped before upload. Unattended runs spool pending reports locally for retry if the network is down.
 
+### CI, Automation & Agent Core Loop (`PATKP_API_KEY`)
+
+All API-key automation uses one unified environment variable — `PATKP_API_KEY` (`pk_api_...`, fallback `PATCHKEEP_API_KEY`) — with explicit least-privilege grants (`ingest:write`, `ingest:prune`, `summary:read`, `metrics:read`, `risk:read`, `config:read`, `triage:propose`, `triage:mark`). API keys are read strictly from the environment and never accepted as CLI flags.
+
+- **Verify key & grants:** `patkp auth test [--require-grant risk:read,triage:mark] [--json]`
+- **Submit & verify:** `patkp push --name production/api --repo . --ci --wait [--verify-action pk-act-...] [--fail-on urgent,regression,unverified] [--json]` and `patkp k8s sync ... --wait`
+- **Verify a run independently:** `patkp verify --run <run-uuid> [--external-key KEY] [--action pk-act-...] --wait [--fail-on ...] [--json]`
+- **Review risks & upgrade stops:** `patkp risk [--urgent] [--source UUID|EXT] [--json]`, `patkp finding <finding-uuid> [--json]`, `patkp packages --ecosystem pypi --name starlette [--json]`, `patkp sources [--json]`
+- **Inspect project posture:** `patkp config [--json]` (non-secret alerting/key/source posture plus Console deep links for human-only configuration changes)
+- **Guarded triage & work links:** `patkp triage mark`, `patkp triage escalate`, `patkp triage withdraw <marker-id>`, `patkp triage list`, `patkp triage link <action-ref> --kind pr --url-ref https://... --label "PR #412"`
+- **Local stdio MCP server:** `patkp mcp` (pure Go stdlib JSON-RPC 2.0 over `stdin`/`stdout`, zero network listeners; exposes strictly the tools matching active `PATKP_API_KEY` grants and always enforces `--keep-local-held` on uploads)
+
+Exit codes `0`–`9` are preserved across all commands, with exit code **`10`** reserved for verification failures (`action_still_open`, `unverified_fix`, `incomplete_cohort`, `regression_introduced`, `drop_flagged`, `action_not_found`, or `--fail-on` threshold breaches). Waiting timeouts exit **`6`** and print the exact `patkp verify --run ... --wait` resume command without re-uploading.
+
 Prefer zero compilation? The standalone [POSIX shell helper](scripts/patchkeep-inventory.sh) collects inventories using your local tools. Container and Kubernetes scans can invoke Docker, `kubectl`, and credential helpers or query configured registries and clusters; pairing, report delivery, and opt-in diagnostics contact only your configured PatchKeep origins.
 
 ## Roll your own collector (HTTP API)
