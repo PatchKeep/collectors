@@ -996,6 +996,25 @@ func summarize(d *display, p Projection) {
 	if p.DevOmitted > 0 {
 		d.Note("%s excluded by default (production dependencies only).", plural(p.DevOmitted, "devDependency", "devDependencies"))
 	}
+	if p.HostRuntime != nil {
+		rk := p.HostRuntime.RunningKernel
+		if rk == "" {
+			rk = "unknown"
+		}
+		if p.HostRuntime.RebootRequired != nil && *p.HostRuntime.RebootRequired {
+			d.Note("Host runtime (sent): running kernel %s · reboot required", rk)
+		} else {
+			d.OK("Host runtime (sent): running kernel %s", rk)
+		}
+	}
+	if p.HostCandidateUpdates > 0 {
+		if len(p.HostManualRoots) > 0 {
+			d.Note("Local apt cache (not sent): %s have a newer candidate (manually installed include: %s)",
+				plural(p.HostCandidateUpdates, "package", "packages"), strings.Join(p.HostManualRoots, ", "))
+		} else {
+			d.Note("Local apt cache (not sent): %s have a newer candidate", plural(p.HostCandidateUpdates, "package", "packages"))
+		}
+	}
 	if len(p.KernelHeadersOmitted) > 0 {
 		var hdrs []string
 		for _, r := range p.KernelHeadersOmitted {
@@ -1443,6 +1462,11 @@ func sendRun(ctx context.Context, d *display, o options, sp *spool, st State, cf
 	if unchanged != "" {
 		d.Note("Unchanged since the inventory accepted at %s. Freshness updated; check the console for current assessment status.", unchanged)
 	}
+	if cfg.SummaryURL != "" && cfg.SummaryToken != "" {
+		if line := fetchPostUploadSummary(ctx, client, cfg); line != "" {
+			d.Note("%s", line)
+		}
+	}
 	again := collectCommand(o)
 	if resend {
 		liveKind := savedLiveTargetKind(cfg.Input)
@@ -1474,6 +1498,48 @@ func sendRun(ctx context.Context, d *display, o options, sp *spool, st State, cf
 		d.Next(nextStep{say: say, cmds: [][]string{again}})
 	}
 	return nil
+}
+
+// fetchPostUploadSummary performs an optional best-effort read-only
+// GET /v1/alerts/summary (ADR-0052) using a separate summary token file,
+// strictly preserving write-only POST /v1/reports (SEC-02). Never fails an
+// accepted upload and never prints raw server errors.
+func fetchPostUploadSummary(ctx context.Context, client *http.Client, cfg Config) string {
+	tok, err := readToken(cfg.SummaryToken)
+	if err != nil {
+		return ""
+	}
+	qctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	target := strings.TrimSuffix(cfg.SummaryURL, "/") + "/v1/alerts/summary"
+	req, err := http.NewRequestWithContext(qctx, "GET", target, nil)
+	if err != nil {
+		return ""
+	}
+	req.Header.Set("Authorization", "Bearer "+tok)
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", "patkp-collect")
+	resp, err := client.Do(req)
+	if err != nil {
+		return ""
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		return ""
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 16<<10))
+	if err != nil {
+		return ""
+	}
+	var doc struct {
+		UrgentCount int `json:"urgent_count"`
+		OpenCount   int `json:"open_count"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return ""
+	}
+	return fmt.Sprintf("Project alert summary: %d urgent, %d open (matching this upload may take a minute; check the console for updated results).", doc.UrgentCount, doc.OpenCount)
 }
 
 // explain is --explain: what each mode does and never does. It runs

@@ -104,6 +104,35 @@ type Projection struct {
 	// main module path(s), surfaced locally so the CLI can
 	// offer to persist them into source.json private_patterns.
 	SameOrgPatterns []string
+	// HostRuntime carries bounded Linux host runtime facts (running kernel
+	// release and reboot-required flag) sent optionally with host reports.
+	HostRuntime *HostRuntime
+	// HostCandidateUpdates and HostManualRoots are local-only --review hints
+	// derived from apt-cache policy / apt-mark; never sent to Inbound.
+	HostCandidateUpdates int
+	HostManualRoots      []string
+}
+
+// HostRuntime carries bounded Linux host runtime metadata (ADR-0095 UH7, SEC-05).
+// No hostnames, IP addresses, paths, or service lists ever leave the host.
+type HostRuntime struct {
+	RunningKernel  string `json:"running_kernel,omitempty"`
+	RebootRequired *bool  `json:"reboot_required,omitempty"`
+}
+
+var runningKernelPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]{0,95}$`)
+
+func validHostRuntime(hr *HostRuntime) bool {
+	if hr == nil {
+		return true
+	}
+	if hr.RunningKernel == "" && hr.RebootRequired == nil {
+		return false
+	}
+	if hr.RunningKernel != "" && !runningKernelPattern.MatchString(hr.RunningKernel) {
+		return false
+	}
+	return true
 }
 
 // Rules are the owner's private patterns and choices for one source.
@@ -208,13 +237,16 @@ func Project(data []byte, format string, rules Rules) (Projection, error) {
 		return Projection{}, err
 	}
 	p, err := projectWithMainMods(Projection{
-		Format:         name,
-		Omitted:        omitted,
-		ExcludedMounts: reviewMeta.excludedMounts,
-		ImageDigest:    reviewMeta.imageDigest,
-		ImagePlatform:  reviewMeta.imagePlatform,
-		LiveTargetKind: reviewMeta.liveTargetKind,
-		DevOmitted:     reviewMeta.devOmitted,
+		Format:               name,
+		Omitted:              omitted,
+		ExcludedMounts:       reviewMeta.excludedMounts,
+		ImageDigest:          reviewMeta.imageDigest,
+		ImagePlatform:        reviewMeta.imagePlatform,
+		LiveTargetKind:       reviewMeta.liveTargetKind,
+		DevOmitted:           reviewMeta.devOmitted,
+		HostRuntime:          reviewMeta.hostRuntime,
+		HostCandidateUpdates: reviewMeta.hostCandidateUpdates,
+		HostManualRoots:      reviewMeta.hostManualRoots,
 	}, entries, rules, mainMods)
 	if err != nil {
 		return Projection{}, err
@@ -1052,11 +1084,14 @@ type document struct {
 }
 
 type localReviewMeta struct {
-	excludedMounts []string
-	imageDigest    string
-	imagePlatform  string
-	liveTargetKind string
-	devOmitted     int
+	excludedMounts       []string
+	imageDigest          string
+	imagePlatform        string
+	liveTargetKind       string
+	devOmitted           int
+	hostRuntime          *HostRuntime
+	hostCandidateUpdates int
+	hostManualRoots      []string
 }
 
 func fromJSON(data []byte, format string) (string, []entry, int, []GoMod, localReviewMeta, []string, error) {
@@ -1122,6 +1157,35 @@ func fromJSON(data []byte, format string) (string, []entry, int, []GoMod, localR
 			case "patchkeep:npm:dev_omitted":
 				if n, err := strconv.Atoi(strings.TrimSpace(prop.Value)); err == nil && n > 0 {
 					meta.devOmitted = n
+				}
+			case "patchkeep:host:running_kernel":
+				rk := strings.TrimSpace(prop.Value)
+				if runningKernelPattern.MatchString(rk) {
+					if meta.hostRuntime == nil {
+						meta.hostRuntime = &HostRuntime{}
+					}
+					meta.hostRuntime.RunningKernel = rk
+				}
+			case "patchkeep:host:reboot_required":
+				v := strings.ToLower(strings.TrimSpace(prop.Value))
+				if v == "true" || v == "false" {
+					b := v == "true"
+					if meta.hostRuntime == nil {
+						meta.hostRuntime = &HostRuntime{}
+					}
+					meta.hostRuntime.RebootRequired = &b
+				}
+			case "patchkeep:host:candidate_updates":
+				if n, err := strconv.Atoi(strings.TrimSpace(prop.Value)); err == nil && n > 0 {
+					meta.hostCandidateUpdates = n
+				}
+			case "patchkeep:host:manual_roots":
+				if prop.Value != "" {
+					for _, m := range strings.Split(prop.Value, ",") {
+						if m = strings.TrimSpace(m); m != "" && len(meta.hostManualRoots) < 12 {
+							meta.hostManualRoots = append(meta.hostManualRoots, m)
+						}
+					}
 				}
 			}
 		}

@@ -186,7 +186,7 @@ func formatInspectJSON(raw []byte) []string {
 	preferred := []string{
 		"run_id", "sequence", "collected_at",
 		"chunk_index", "chunk_count",
-		"omitted_count", "omitted_by_type", "workload_class",
+		"omitted_count", "omitted_by_type", "workload_class", "host_runtime",
 		"components",
 	}
 	var keys []string

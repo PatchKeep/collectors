@@ -215,13 +215,17 @@
     "mode": "100644",
     "sha256": "0b0cba1e52623545f38b364ea7c2edc2062ca0f265a92192fcb7b5b7ca4a8f09"
   },
+  "internal/collect/adr0095_test.go": {
+    "mode": "100644",
+    "sha256": "a85c4235236293f93359ff72f6357e08a061df2f8d4231ff98a77e63a80b4b11"
+  },
   "internal/collect/cli_ux_test.go": {
     "mode": "100644",
     "sha256": "1bd1e232e8b2494967e98ecd629f8016946783aa070a2508c4f33cd0d527fb3f"
   },
   "internal/collect/collect.go": {
     "mode": "100644",
-    "sha256": "7c41803239176b61895a6ecce9c98addf0d36a7834cfcf66ae028149cb8fe301"
+    "sha256": "a446d31d0a521ed63dde0e735e9003e94c6d3f2e5013d64a971c8d82f3e29bd0"
   },
   "internal/collect/collect_test.go": {
     "mode": "100644",
@@ -297,7 +301,7 @@
   },
   "internal/collect/flow.go": {
     "mode": "100644",
-    "sha256": "3ebc8a427a7dbc290978595fca951e94f5deef5268375d9e97c515133571a474"
+    "sha256": "68391b1e8a097fa388b853f6c5d71e5b0b124790fb5c5c62e4e67f735a3cdac5"
   },
   "internal/collect/gofloor.go": {
     "mode": "100644",
@@ -465,7 +469,7 @@
   },
   "internal/collect/project.go": {
     "mode": "100644",
-    "sha256": "a8922cfe9e65479461442f5f8fab679078c9defe49c6c4b9fd42d7c1a345d851"
+    "sha256": "3e4fe0bd82f9fadef30705c989e46ab7f839d276c9816797b711db4c1ce3174b"
   },
   "internal/collect/python_test.go": {
     "mode": "100644",
@@ -497,7 +501,7 @@
   },
   "internal/collect/scan_preview.go": {
     "mode": "100644",
-    "sha256": "ee59d3d2d5877f7e4550883f12653b5fa6d7f61f7f361b2bbd716775a35dd589"
+    "sha256": "99afb2f03dcdac73618f4c0bccb51fc1dab4dd36c45163a5e81d5688c382daa1"
   },
   "internal/collect/scan_stage.go": {
     "mode": "100644",
@@ -593,7 +597,7 @@
   },
   "internal/collect/spool.go": {
     "mode": "100644",
-    "sha256": "0ef8954606557e9a671e1e2278a2105ee977d4284db8536f18e4f81889274044"
+    "sha256": "d69cf56f42f9d3578e4c7d8558e6715b273e055576b71a5040dd5110f2930c99"
   },
   "internal/collect/term_darwin.go": {
     "mode": "100644",
@@ -741,11 +745,11 @@
   },
   "scripts/patchkeep-inventory-test.sh": {
     "mode": "100755",
-    "sha256": "9734d73c0c0372a573ed23ed4ca66a874a93e71ae380d18df227fa0ed4ec5065"
+    "sha256": "2394a5f1699281d12814dd09f0193006fc3ae4338968b6a0895024d1e12403f9"
   },
   "scripts/patchkeep-inventory.sh": {
     "mode": "100755",
-    "sha256": "b1af5480d10e48041bb431784e13443972e63286834d789e6db4de1abbe4c324"
+    "sha256": "f1676552cf865bd9be8b869b122d395495afbe613f0a3b1cdd018eb9af147840"
   },
   "scripts/test-source.py": {
     "mode": "100644",

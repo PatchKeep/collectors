@@ -147,13 +147,20 @@ type Pending struct {
 	Rows string `json:"rows_digest,omitempty"`
 }
 
-// rowsDigest identifies an inventory's content: its sorted rows and its
-// omitted count, not the run ID, sequence or time.
+// rowsDigest identifies an inventory's content: its sorted rows, omitted
+// count, and bounded host runtime state (when present), not the run ID,
+// sequence or time. Including HostRuntime ensures rebooting into a newer
+// kernel registers as a real change rather than "unchanged".
 func rowsDigest(p Projection) string {
 	h := sha256.New()
 	data, _ := json.Marshal(p.Rows)
 	h.Write(data)
 	fmt.Fprintf(h, "\x00%d", p.Omitted)
+	if p.HostRuntime != nil {
+		hr, _ := json.Marshal(p.HostRuntime)
+		h.Write([]byte("\x00hr\x00"))
+		h.Write(hr)
+	}
 	return hex.EncodeToString(h.Sum(nil)[:16])
 }
 

@@ -1038,7 +1038,8 @@ grep -Fxq -- "$2 $4" "'"$hostfx"'/older-versions.txt"'
     lacks "host: never sends docker-ce" '"name":"docker-ce"'
     lacks "host: a removed package (rc) is not installed" 'apache2'
     has "host: says what it cannot see" 'This scan cannot see: software not installed by the package manager'
-    has "host: says the reboot state is not checked" 'whether it has restarted into the newest installed kernel (running now: 5.15.0-203-generic)'
+    has "host: reports running kernel and reboot state" 'Host runtime sent with inventory: running kernel 5.15.0-203-generic (reboot required: no).'
+    has "host: sends host_runtime in wire payload" '"host_runtime":{"running_kernel":"5.15.0-203-generic","reboot_required":false}'
     has "host: states each origin's count" 'from another publisher, 1 from backports, 1 of unknown origin'
     grep -q '"purl":"pkg:deb/ubuntu/libssl3@3.0.2-0ubuntu1.29?arch=amd64&distro=ubuntu-22.04&upstream=openssl%403.0.2-0ubuntu1.29"' "$lab/out/host.cdx.json" &&
       ok "host: the inventory is CycloneDX with the source in upstream" || bad "host: purl form" "$(head -c 600 "$lab/out/host.cdx.json")"
