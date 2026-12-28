@@ -136,8 +136,18 @@ func (e *APIError) Error() string {
 			return fmt.Sprintf("PatchKeep rejected the request (400 %s)", e.Status)
 		}
 		return "PatchKeep rejected the request (400)"
+	case http.StatusInternalServerError:
+		if e.Status != "" {
+			return fmt.Sprintf("PatchKeep encountered an internal server error (HTTP 500 %s); do not loop retries", e.Status)
+		}
+		return "PatchKeep encountered an internal server error (HTTP 500); do not loop retries"
+	case http.StatusServiceUnavailable:
+		if e.Status == "timeout" {
+			return "PatchKeep request timed out (HTTP 503 timeout); reduce concurrency or retry shortly"
+		}
+		return "PatchKeep service temporarily unavailable (HTTP 503); retry shortly"
 	default:
-		if e.HTTPCode >= 500 {
+		if e.HTTPCode == http.StatusBadGateway || e.HTTPCode == http.StatusGatewayTimeout {
 			return fmt.Sprintf("PatchKeep service temporarily unavailable (HTTP %d); retry shortly", e.HTTPCode)
 		}
 		if e.Status != "" {
@@ -160,7 +170,7 @@ func (e *APIError) ExitCode() int {
 		return ExitInvalidArgs
 	case e.HTTPCode == http.StatusConflict:
 		return ExitConflict
-	case e.HTTPCode == http.StatusTooManyRequests, e.HTTPCode == http.StatusRequestTimeout, e.HTTPCode >= 500:
+	case e.Retryable():
 		return ExitRetryable
 	default:
 		return ExitError
@@ -192,7 +202,11 @@ func (e *APIError) ErrorCode() string {
 
 // Retryable reports whether the APIError is transient and safe to retry.
 func (e *APIError) Retryable() bool {
-	return e.HTTPCode == http.StatusTooManyRequests || e.HTTPCode == http.StatusRequestTimeout || e.HTTPCode >= 500
+	return e.HTTPCode == http.StatusTooManyRequests ||
+		e.HTTPCode == http.StatusRequestTimeout ||
+		e.HTTPCode == http.StatusBadGateway ||
+		e.HTTPCode == http.StatusServiceUnavailable ||
+		e.HTTPCode == http.StatusGatewayTimeout
 }
 
 // validateOriginURL validates an HTTPS origin flag or env var.
@@ -375,8 +389,10 @@ func (c *APIClient) doJSON(ctx context.Context, method, fullURL string, reqBody 
 			if dst == nil {
 				return nil
 			}
-			if err := agentwire.DecodeStrict(respBody, dst); err != nil {
-				return fmt.Errorf("PatchKeep returned an unexpected response schema: %v", err)
+			// Use forward-compatible JSON decoding on the client so additive server fields
+			// never break older patkp binaries (the server enforces strict wire allowlists).
+			if err := json.Unmarshal(respBody, dst); err != nil {
+				return fmt.Errorf("PatchKeep returned a malformed JSON response: %v", err)
 			}
 			return nil
 		}

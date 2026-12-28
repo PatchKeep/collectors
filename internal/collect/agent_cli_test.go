@@ -85,6 +85,8 @@ func TestAPIClientErrorClassificationAndRetry429(t *testing.T) {
 		{"403_gui_required", http.StatusForbidden, `{"status":"gui_required","operation":"modify_project_config","note":"Use Console","console_url":"https://app.patkp.com/#/p/alerting"}`, ExitAuthzFailure, "https://app.patkp.com/#/p/alerting"},
 		{"404_action_not_found", http.StatusNotFound, `{"status":"action_not_found"}`, ExitVerificationFailed, "action_not_found"},
 		{"409_ambiguous_run_id", http.StatusConflict, `{"status":"ambiguous_run_id","matches":[{"source_id":"11111111-1111-4111-8111-111111111111","external_key":"ci/v1/a"}]}`, ExitConflict, "ci/v1/a"},
+		{"500_internal_error", http.StatusInternalServerError, `{"status":"internal_error"}`, ExitError, "do not loop retries"},
+		{"503_timeout", http.StatusServiceUnavailable, `{"status":"timeout"}`, ExitRetryable, "HTTP 503 timeout"},
 		{"503_unavailable", http.StatusServiceUnavailable, `{"status":"unavailable"}`, ExitRetryable, "HTTP 503"},
 	}
 	for _, tc := range errCases {
@@ -210,10 +212,12 @@ func TestAgentReadCommandsConfigSourcesRiskFindingPackages(t *testing.T) {
 			_, _ = w.Write([]byte(`{
 				"schema":"patchkeep.agent_config.v1",
 				"project":{"id":"22222222-2222-4222-8222-222222222222","name":"Demo","alert_threshold":7.5,"alert_kev_any_score":true,"alert_malware_any_score":true,"alert_triggers_updated_at":null},
+				"watchlist":["nginx"],
 				"alerting":{"verified_email_count":1,"detailed_email_count":1,"redacted_email_count":0,"has_active_alert_path":true,"webhooks":[]},
 				"api_keys":{"active_count":1,"cap":100,"keys":[]},
 				"sources_policy":{"active_count":2,"cap":500,"ignored_external_keys_count":0,"placements":[]},
 				"gui_required_changes":[{"area":"alerting","operations":["edit_recipients"],"note":"Edit alert recipients in Console.","console_url":"https://app.patkp.com/#/22222222-2222-4222-8222-222222222222/alerting"}],
+				"future_additive_field":"ignored_safely",
 				"as_of":"2026-12-28T10:00:00Z"
 			}`))
 		case "/v1/agent/sources":
@@ -222,7 +226,7 @@ func TestAgentReadCommandsConfigSourcesRiskFindingPackages(t *testing.T) {
 			}
 			_, _ = w.Write([]byte(`{
 				"schema":"patchkeep.agent_sources.v1",
-				"sources":[{"source_id":"33333333-3333-4333-8333-333333333333","external_key":"ci/v1/api","sync_group":"prod-cluster","scope_key":null,"name":"api","workload_class":"repo","cadence_mode":"on_deploy","coverage_scope":"app_only","evidence_level":null,"placement":{},"last_observed_at":null,"last_changed_at":null,"evaluated_at":null,"stale":false,"drop_flagged":false,"counts":{"urgent":1,"exploited":0,"malware":0,"open":2,"unverified":0,"waiting":0}}],
+				"sources":[{"source_id":"33333333-3333-4333-8333-333333333333","external_key":"ci/v1/api","sync_group":"prod-cluster","scope_key":null,"name":"api","workload_class":"repo","cadence_mode":"on_deploy","coverage_scope":"app_only","evidence_level":null,"placement":{},"host_runtime":{"running_kernel":"6.8.0-55-generic","reboot_required":true},"last_observed_at":null,"last_changed_at":null,"evaluated_at":null,"stale":false,"drop_flagged":false,"counts":{"urgent":1,"exploited":0,"malware":0,"open":2,"unverified":0,"waiting":0}}],
 				"total":1,"truncated":false
 			}`))
 		case "/v1/agent/actions":
@@ -235,7 +239,10 @@ func TestAgentReadCommandsConfigSourcesRiskFindingPackages(t *testing.T) {
 				"as_of":"2026-12-28T10:00:00Z",
 				"alert_threshold":7.5,
 				"status_notes":["All feeds healthy"],
-				"actions":[{"action_ref":"pk-act-0123456789abcdef","action":"upgrade","state":"open","ecosystem":"pypi","package":"starlette","installed":"0.37.2","upgrade_to":"1.3.1","major_upgrade":true,"urgent":true,"priority_escalated":false,"exploitation_reported":false,"malware":false,"highest_score":8.2,"worst_flaw":"CWE-400","flaw_types":["CWE-400"],"sources":[],"work_links":[],"findings":[]}],
+				"actions":[
+					{"action_ref":"pk-act-0123456789abcdef","action":"upgrade","state":"open","ecosystem":"pypi","package":"starlette","installed":"0.37.2","upgrade_to":"1.3.1","major_upgrade":true,"urgent":true,"priority_escalated":false,"exploitation_reported":false,"malware":false,"highest_score":8.2,"worst_flaw":"CWE-400","flaw_types":["CWE-400"],"sources":[],"work_links":[],"findings":[]},
+					{"action_ref":"pk-act-fedcba9876543210","action":"review","state":"open","ecosystem":"deb-ubuntu-24.04","package":"imagemagick","installed":"8:6.9.12.98+dfsg1-5.2build2","upgrade_to":null,"pro_fixed":["8:6.9.12.98+dfsg1-5.2ubuntu0.1~esm1"],"major_upgrade":false,"urgent":true,"priority_escalated":false,"exploitation_reported":false,"malware":false,"highest_score":9.8,"worst_flaw":"CWE-119","flaw_types":["CWE-119"],"sources":[],"work_links":[],"findings":[]}
+				],
 				"pinned_automation":[],"pending_proposals":[],"already_mitigated":[],"waiting_groups":[],
 				"gui_notes":[{"kind":"pending_proposal","summary":"Review proposal in Console","console_url":"https://app.patkp.com/#/demo/suppressions"}],
 				"next_cursor":null
@@ -258,6 +265,18 @@ func TestAgentReadCommandsConfigSourcesRiskFindingPackages(t *testing.T) {
 				"as_of":"2026-12-28T10:00:00Z"
 			}`))
 		case "/v1/agent/packages":
+			if r.URL.Query().Get("name") == "imagemagick" {
+				_, _ = w.Write([]byte(`{
+					"schema":"patchkeep.agent_package.v1",
+					"ecosystem":"deb-ubuntu-24.04","name":"imagemagick",
+					"installed":[{"version":"8:6.9.12.98+dfsg1-5.2build2","sources":["33333333-3333-4333-8333-333333333333"]}],
+					"open_findings_count":4,"urgent_findings_count":1,
+					"target_fix":null,"pro_fixed":["8:6.9.12.98+dfsg1-5.2ubuntu0.1~esm1"],"latest_release":null,"latest_prerelease":null,
+					"stops":[{"kind":"pro_fix","version":"8:6.9.12.98+dfsg1-5.2ubuntu0.1~esm1","clean":true,"affecting_advisories":[]}],
+					"coverage":"covered","as_of":"2026-12-28T10:00:00Z"
+				}`))
+				return
+			}
 			if r.URL.Query().Get("ecosystem") != "pypi" || r.URL.Query().Get("name") != "starlette" {
 				t.Errorf("unexpected packages query: %s", r.URL.RawQuery)
 			}
@@ -265,7 +284,8 @@ func TestAgentReadCommandsConfigSourcesRiskFindingPackages(t *testing.T) {
 				"schema":"patchkeep.agent_package.v1",
 				"ecosystem":"pypi","name":"starlette",
 				"installed":[{"version":"0.37.2","sources":["33333333-3333-4333-8333-333333333333"]}],
-				"target_fix":"1.3.1","latest_release":"1.3.1","latest_prerelease":null,
+				"open_findings_count":2,"urgent_findings_count":1,
+				"target_fix":"1.3.1","pro_fixed":[],"latest_release":"1.3.1","latest_prerelease":null,
 				"stops":[{"kind":"target_fix","version":"1.3.1","clean":true,"affecting_advisories":[]}],
 				"coverage":"covered","as_of":"2026-12-28T10:00:00Z"
 			}`))
@@ -281,8 +301,8 @@ func TestAgentReadCommandsConfigSourcesRiskFindingPackages(t *testing.T) {
 	if code := ConfigMain(context.Background(), []string{"--api-url", srv.URL, "--ca", ca}, &out, &errOut, env); code != ExitSuccess {
 		t.Fatalf("config exit=%d stderr=%q", code, errOut.String())
 	}
-	if !strings.Contains(out.String(), "https://app.patkp.com/#/22222222-2222-4222-8222-222222222222/alerting") {
-		t.Fatalf("config text missing console_url: %s", out.String())
+	if !strings.Contains(out.String(), "https://app.patkp.com/#/22222222-2222-4222-8222-222222222222/alerting") || !strings.Contains(out.String(), "watchlist: nginx") {
+		t.Fatalf("config text missing console_url or watchlist: %s", out.String())
 	}
 	out.Reset()
 	if code := ConfigMain(context.Background(), []string{"--api-url", srv.URL, "--ca", ca, "--json"}, &out, &errOut, env); code != ExitSuccess {
@@ -293,13 +313,20 @@ func TestAgentReadCommandsConfigSourcesRiskFindingPackages(t *testing.T) {
 		t.Fatalf("config --json strict decode failed: %v", err)
 	}
 
-	// sources
+	// sources (text + json)
+	out.Reset()
+	if code := SourcesMain(context.Background(), []string{"--sync-group", "prod-cluster", "--api-url", srv.URL, "--ca", ca}, &out, &errOut, env); code != ExitSuccess {
+		t.Fatalf("sources text exit=%d stderr=%q", code, errOut.String())
+	}
+	if !strings.Contains(out.String(), "kernel=6.8.0-55-generic") || !strings.Contains(out.String(), "reboot_required=true") {
+		t.Fatalf("sources text missing host_runtime: %s", out.String())
+	}
 	out.Reset()
 	if code := SourcesMain(context.Background(), []string{"--sync-group", "prod-cluster", "--api-url", srv.URL, "--ca", ca, "--json"}, &out, &errOut, env); code != ExitSuccess {
 		t.Fatalf("sources exit=%d stderr=%q", code, errOut.String())
 	}
 	var srcResp agentwire.AgentSourcesResponse
-	if err := agentwire.DecodeStrict(out.Bytes(), &srcResp); err != nil || srcResp.Total != 1 {
+	if err := agentwire.DecodeStrict(out.Bytes(), &srcResp); err != nil || srcResp.Total != 1 || srcResp.Sources[0].HostRuntime == nil {
 		t.Fatalf("sources decode failed: %+v (%v)", srcResp, err)
 	}
 
@@ -308,7 +335,7 @@ func TestAgentReadCommandsConfigSourcesRiskFindingPackages(t *testing.T) {
 	if code := RiskMain(context.Background(), []string{"--urgent", "--include-suppressed", "--api-url", srv.URL, "--ca", ca}, &out, &errOut, env); code != ExitSuccess {
 		t.Fatalf("risk exit=%d stderr=%q", code, errOut.String())
 	}
-	if !strings.Contains(out.String(), "pk-act-0123456789abcdef") || !strings.Contains(out.String(), "Review proposal in Console") {
+	if !strings.Contains(out.String(), "pk-act-0123456789abcdef") || !strings.Contains(out.String(), "Review proposal in Console") || !strings.Contains(out.String(), "(requires Ubuntu Pro)") {
 		t.Fatalf("risk text output unexpected: %s", out.String())
 	}
 
@@ -322,14 +349,21 @@ func TestAgentReadCommandsConfigSourcesRiskFindingPackages(t *testing.T) {
 		t.Fatalf("finding decode failed: %+v (%v)", findResp, err)
 	}
 
-	// packages
+	// packages (standard + Ubuntu Pro text)
 	out.Reset()
 	if code := PackagesMain(context.Background(), []string{"--ecosystem", "pypi", "--name", "starlette", "--api-url", srv.URL, "--ca", ca, "--json"}, &out, &errOut, env); code != ExitSuccess {
 		t.Fatalf("packages exit=%d stderr=%q", code, errOut.String())
 	}
 	var pkgResp agentwire.AgentPackagesResponse
-	if err := agentwire.DecodeStrict(out.Bytes(), &pkgResp); err != nil || len(pkgResp.Stops) != 1 || !pkgResp.Stops[0].Clean {
+	if err := agentwire.DecodeStrict(out.Bytes(), &pkgResp); err != nil || len(pkgResp.Stops) != 1 || !pkgResp.Stops[0].Clean || pkgResp.OpenFindingsCount != 2 {
 		t.Fatalf("packages decode failed: %+v (%v)", pkgResp, err)
+	}
+	out.Reset()
+	if code := PackagesMain(context.Background(), []string{"--ecosystem", "deb-ubuntu-24.04", "--name", "imagemagick", "--api-url", srv.URL, "--ca", ca}, &out, &errOut, env); code != ExitSuccess {
+		t.Fatalf("packages ubuntu pro text exit=%d stderr=%q", code, errOut.String())
+	}
+	if !strings.Contains(out.String(), "open_findings:  4 (urgent=1)") || !strings.Contains(out.String(), "(requires Ubuntu Pro)") || !strings.Contains(out.String(), "stop [pro_fix]") {
+		t.Fatalf("packages ubuntu pro text unexpected: %s", out.String())
 	}
 }
 

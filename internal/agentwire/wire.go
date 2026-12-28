@@ -303,11 +303,18 @@ type GUIRequiredError struct {
 type AgentConfigResponse struct {
 	Schema             string              `json:"schema"`
 	Project            ConfigProject       `json:"project"`
+	Watchlist          []string            `json:"watchlist"`
 	Alerting           ConfigAlerting      `json:"alerting"`
 	APIKeys            ConfigAPIKeys       `json:"api_keys"`
 	SourcesPolicy      ConfigSourcesPolicy `json:"sources_policy"`
 	GUIRequiredChanges []GUIRequiredChange `json:"gui_required_changes"`
 	AsOf               time.Time           `json:"as_of"`
+}
+
+// HostRuntime captures bounded runtime metadata reported by host collectors.
+type HostRuntime struct {
+	RunningKernel  *string `json:"running_kernel,omitempty"`
+	RebootRequired *bool   `json:"reboot_required,omitempty"`
 }
 
 // SourceCounts holds per-source open finding counts.
@@ -332,6 +339,7 @@ type AgentSource struct {
 	CoverageScope  *string        `json:"coverage_scope"`
 	EvidenceLevel  *string        `json:"evidence_level"`
 	Placement      map[string]any `json:"placement"`
+	HostRuntime    *HostRuntime   `json:"host_runtime,omitempty"`
 	LastObservedAt *time.Time     `json:"last_observed_at"`
 	LastChangedAt  *time.Time     `json:"last_changed_at"`
 	EvaluatedAt    *time.Time     `json:"evaluated_at"`
@@ -379,12 +387,15 @@ type ActionFinding struct {
 	Advisory             string                `json:"advisory"`
 	Aliases              []string              `json:"aliases"`
 	Urgency              string                `json:"urgency"`
+	Reason               string                `json:"reason,omitempty"`
 	Score                *float64              `json:"score"`
 	ScoreSource          *string               `json:"score_source"`
 	Provisional          bool                  `json:"provisional"`
 	Exploited            bool                  `json:"exploited"`
 	Malware              bool                  `json:"malware"`
 	Fixed                []string              `json:"fixed"`
+	ProFixed             []string              `json:"pro_fixed,omitempty"`
+	VendorSeverity       *string               `json:"vendor_severity,omitempty"`
 	UpstreamDisagreement *UpstreamDisagreement `json:"upstream_disagreement,omitempty"`
 	PendingProposalID    *string               `json:"pending_proposal_id,omitempty"`
 }
@@ -398,6 +409,7 @@ type AgentAction struct {
 	Package              string            `json:"package"`
 	Installed            string            `json:"installed"`
 	UpgradeTo            *string           `json:"upgrade_to"`
+	ProFixed             []string          `json:"pro_fixed,omitempty"`
 	MajorUpgrade         bool              `json:"major_upgrade"`
 	Urgent               bool              `json:"urgent"`
 	PriorityEscalated    bool              `json:"priority_escalated"`
@@ -566,16 +578,19 @@ type PackageVersionStop struct {
 
 // AgentPackagesResponse is returned by GET /v1/agent/packages.
 type AgentPackagesResponse struct {
-	Schema           string               `json:"schema"`
-	Ecosystem        string               `json:"ecosystem"`
-	Name             string               `json:"name"`
-	Installed        []PackageVersionHeld `json:"installed"`
-	TargetFix        *string              `json:"target_fix"`
-	LatestRelease    *string              `json:"latest_release"`
-	LatestPrerelease *string              `json:"latest_prerelease"`
-	Stops            []PackageVersionStop `json:"stops"`
-	Coverage         string               `json:"coverage"`
-	AsOf             time.Time            `json:"as_of"`
+	Schema              string               `json:"schema"`
+	Ecosystem           string               `json:"ecosystem"`
+	Name                string               `json:"name"`
+	Installed           []PackageVersionHeld `json:"installed"`
+	OpenFindingsCount   int                  `json:"open_findings_count"`
+	UrgentFindingsCount int                  `json:"urgent_findings_count"`
+	TargetFix           *string              `json:"target_fix"`
+	ProFixed            []string             `json:"pro_fixed"`
+	LatestRelease       *string              `json:"latest_release"`
+	LatestPrerelease    *string              `json:"latest_prerelease"`
+	Stops               []PackageVersionStop `json:"stops"`
+	Coverage            string               `json:"coverage"`
+	AsOf                time.Time            `json:"as_of"`
 }
 
 // RunVerificationEvidence carries evaluation integrity and inventory-drop metadata.

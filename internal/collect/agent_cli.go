@@ -585,6 +585,9 @@ func ConfigMain(ctx context.Context, args []string, out, errOut io.Writer, env E
 	fmt.Fprintf(out, "Project: %s (%s)\n", cfg.Project.Name, cfg.Project.ID)
 	fmt.Fprintf(out, "  alert_threshold: %.1f (kev_any_score=%v, malware_any_score=%v)\n",
 		cfg.Project.AlertThreshold, cfg.Project.AlertKEVAnyScore, cfg.Project.AlertMalwareAnyScore)
+	if len(cfg.Watchlist) > 0 {
+		fmt.Fprintf(out, "  watchlist: %s\n", strings.Join(cfg.Watchlist, ", "))
+	}
 	fmt.Fprintf(out, "Alerting:\n")
 	fmt.Fprintf(out, "  active_path: %v, verified_emails: %d (detailed=%d, redacted=%d), webhooks: %d\n",
 		cfg.Alerting.HasActiveAlertPath, cfg.Alerting.VerifiedEmailCount, cfg.Alerting.DetailedEmailCount, cfg.Alerting.RedactedEmailCount, len(cfg.Alerting.Webhooks))
@@ -702,8 +705,21 @@ func SourcesMain(ctx context.Context, args []string, out, errOut io.Writer, env 
 		if s.DropFlagged {
 			flags += " [drop_flagged]"
 		}
-		fmt.Fprintf(out, "  - %s%s: urgent=%d open=%d exploited=%d malware=%d unverified=%d\n",
-			label, flags, s.Counts.Urgent, s.Counts.Open, s.Counts.Exploited, s.Counts.Malware, s.Counts.Unverified)
+		runtimeNote := ""
+		if s.HostRuntime != nil {
+			var rt []string
+			if s.HostRuntime.RunningKernel != nil && *s.HostRuntime.RunningKernel != "" {
+				rt = append(rt, "kernel="+*s.HostRuntime.RunningKernel)
+			}
+			if s.HostRuntime.RebootRequired != nil && *s.HostRuntime.RebootRequired {
+				rt = append(rt, "reboot_required=true")
+			}
+			if len(rt) > 0 {
+				runtimeNote = " (" + strings.Join(rt, ", ") + ")"
+			}
+		}
+		fmt.Fprintf(out, "  - %s%s%s: urgent=%d open=%d exploited=%d malware=%d unverified=%d\n",
+			label, flags, runtimeNote, s.Counts.Urgent, s.Counts.Open, s.Counts.Exploited, s.Counts.Malware, s.Counts.Unverified)
 	}
 	return ExitSuccess
 }
@@ -799,6 +815,8 @@ func RiskMain(ctx context.Context, args []string, out, errOut io.Writer, env Env
 		target := "no fix listed"
 		if a.UpgradeTo != nil && *a.UpgradeTo != "" {
 			target = "-> " + *a.UpgradeTo
+		} else if len(a.ProFixed) > 0 {
+			target = "-> " + a.ProFixed[0] + " (requires Ubuntu Pro)"
 		}
 		fmt.Fprintf(out, "  - [%s] %s %s/%s@%s %s (%d finding(s), %d source(s))\n",
 			urg, a.ActionRef, a.Ecosystem, a.Package, a.Installed, target, len(a.Findings), len(a.Sources))
@@ -999,8 +1017,16 @@ func PackagesMain(ctx context.Context, args []string, out, errOut io.Writer, env
 		return ExitSuccess
 	}
 	fmt.Fprintf(out, "Package: %s/%s (coverage=%s)\n", res.Ecosystem, res.Name, res.Coverage)
+	if res.OpenFindingsCount == 0 {
+		fmt.Fprintln(out, "  open_findings:  0 (clean)")
+	} else {
+		fmt.Fprintf(out, "  open_findings:  %d (urgent=%d)\n", res.OpenFindingsCount, res.UrgentFindingsCount)
+	}
 	if res.TargetFix != nil && *res.TargetFix != "" {
 		fmt.Fprintf(out, "  target_fix:     %s\n", *res.TargetFix)
+	}
+	if len(res.ProFixed) > 0 {
+		fmt.Fprintf(out, "  pro_fixed:      %s (requires Ubuntu Pro)\n", strings.Join(res.ProFixed, ", "))
 	}
 	if res.LatestRelease != nil && *res.LatestRelease != "" {
 		fmt.Fprintf(out, "  latest_release: %s\n", *res.LatestRelease)
@@ -1010,7 +1036,11 @@ func PackagesMain(ctx context.Context, args []string, out, errOut io.Writer, env
 		if !st.Clean {
 			status = fmt.Sprintf("%d advisory(s) affect this version", len(st.AffectingAdvisories))
 		}
-		fmt.Fprintf(out, "  stop [%s] %s: %s\n", st.Kind, st.Version, status)
+		note := ""
+		if st.Kind == "pro_fix" {
+			note = " (Ubuntu Pro)"
+		}
+		fmt.Fprintf(out, "  stop [%s] %s%s: %s\n", st.Kind, st.Version, note, status)
 	}
 	return ExitSuccess
 }
