@@ -1,0 +1,39 @@
+class Patkp < Formula
+  desc "Review and send dependency inventories to PatchKeep"
+  homepage "https://patkp.com"
+  version "{{VERSION}}"
+  license "Apache-2.0"
+
+  on_macos do
+    on_arm do
+      url "https://patkp.com/dl/{{DL_VERSION}}/patkp-mac-arm64"
+      sha256 "{{SHA256_MAC_ARM64}}"
+    end
+
+    on_intel do
+      url "https://patkp.com/dl/{{DL_VERSION}}/patkp-mac-x86_64"
+      sha256 "{{SHA256_MAC_X86_64}}"
+    end
+  end
+
+  on_linux do
+    on_arm do
+      url "https://patkp.com/dl/{{DL_VERSION}}/patkp-linux-aarch64"
+      sha256 "{{SHA256_LINUX_ARM64}}"
+    end
+
+    on_intel do
+      url "https://patkp.com/dl/{{DL_VERSION}}/patkp-linux-x86_64"
+      sha256 "{{SHA256_LINUX_X86_64}}"
+    end
+  end
+
+  def install
+    binary = Dir["patkp-*"].first
+    bin.install binary => "patkp"
+  end
+
+  test do
+    assert_match "patkp", shell_output("#{bin}/patkp --version")
+  end
+end

@@ -529,8 +529,8 @@ esac
 	if c := K8sMain(context.Background(), []string{
 		"sync", "--cluster-id", canaryCluster, "--all-namespaces", "--prune-missing", "--ci",
 		"--url", inboundSrv.URL, "--ca", caFile,
-	}, &out, &errOut, env); c != 1 {
-		t.Fatalf("409 targeted_in_progress should exit 1, got %d", c)
+	}, &out, &errOut, env); c != ExitRetryable {
+		t.Fatalf("409 targeted_in_progress should exit %d, got %d", ExitRetryable, c)
 	}
 	if !strings.Contains(errOut.String(), "prune-missing suppressed") {
 		t.Fatalf("expected prune-missing suppression warning, got: %s", errOut.String())
@@ -554,7 +554,7 @@ esac
 	if len(prunes) != prunesBefore+1 {
 		t.Fatalf("fleet 409 ignored should NOT suppress prune")
 	}
-	// 7. Targeted 409 ignored returns exit 1 with actionable Console Restore/Re-enable guidance.
+	// 7. Targeted 409 ignored returns exit 9 (conflict) with actionable Console Restore/Re-enable guidance.
 	mu.Unlock()
 	out.Reset()
 	errOut.Reset()
@@ -562,7 +562,7 @@ esac
 		"sync", "--cluster-id", canaryCluster, "--namespace", canaryNS,
 		"--workload", "deployment/" + canaryWorkload, "--container", canaryContainer,
 		"--url", inboundSrv.URL, "--ca", caFile,
-	}, &out, &errOut, env); c != 1 || !strings.Contains(errOut.String(), "Removed sources") || !strings.Contains(errOut.String(), "Re-enable") {
+	}, &out, &errOut, env); c != ExitConflict || !strings.Contains(errOut.String(), "Removed sources") || !strings.Contains(errOut.String(), "Re-enable") {
 		t.Fatalf("targeted 409 ignored missing actionable recovery guidance: code=%d stderr=%q", c, errOut.String())
 	}
 }
@@ -623,11 +623,11 @@ func TestPush_CombinedReviewRetriesAndChunking(t *testing.T) {
 	if c := PushMain(context.Background(), []string{"--name", "prod/api", "--repo", repoDir, "--review", "--ci"}, &out, &errOut, env); c != 2 {
 		t.Fatalf("push --review --ci must exit 2, got %d", c)
 	}
-	// 2. --strict-held refuses when @acme/internal is held locally (exit 2).
+	// 2. --strict-held refuses when @acme/internal is held locally (exit 8).
 	out.Reset()
 	errOut.Reset()
-	if c := PushMain(context.Background(), []string{"--name", "prod/api", "--repo", repoDir, "--strict-held", "--ci", "--url", inboundSrv.URL, "--ca", caFile}, &out, &errOut, env); c != 2 || strings.Contains(errOut.String(), "@acme/internal") {
-		t.Fatalf("push --strict-held --ci should exit 2 without leaking private pkg name: code=%d stderr=%q", c, errOut.String())
+	if c := PushMain(context.Background(), []string{"--name", "prod/api", "--repo", repoDir, "--strict-held", "--ci", "--url", inboundSrv.URL, "--ca", caFile}, &out, &errOut, env); c != ExitPrivacyViolation || strings.Contains(errOut.String(), "@acme/internal") {
+		t.Fatalf("push --strict-held --ci should exit %d without leaking private pkg name: code=%d stderr=%q", ExitPrivacyViolation, c, errOut.String())
 	}
 	// 3. --review --full prints outgoing payload locally and makes zero HTTP calls.
 	out.Reset()
@@ -792,8 +792,8 @@ esac
 		"sync", "--cluster-id", "c-deg", "--all-namespaces", "--prune-missing", "--ci",
 		"--url", srv.URL, "--ca", caFile,
 	}, &out, &errOut, env)
-	if code != 1 {
-		t.Fatalf("degraded fleet sync should exit 1, got %d", code)
+	if code != ExitIncompleteDiscovery {
+		t.Fatalf("degraded fleet sync should exit %d, got %d", ExitIncompleteDiscovery, code)
 	}
 	mu.Lock()
 	if pruneCount != 0 {
@@ -997,8 +997,8 @@ EOF
 esac
 `, imgA, imgB))}
 	var out, errOut bytes.Buffer
-	if c := K8sMain(context.Background(), []string{"sync", "--cluster-id", "c-roll", "--all-namespaces", "--prune-missing", "--ci", "--url", srv.URL, "--ca", caFile}, &out, &errOut, env); c != 1 {
-		t.Fatalf("split regular/native-sidecar rollout should exit 1, got %d", c)
+	if c := K8sMain(context.Background(), []string{"sync", "--cluster-id", "c-roll", "--all-namespaces", "--prune-missing", "--ci", "--url", srv.URL, "--ca", caFile}, &out, &errOut, env); c != ExitWorkloadUnavailable {
+		t.Fatalf("split regular/native-sidecar rollout should exit %d, got %d", ExitWorkloadUnavailable, c)
 	}
 	mu.Lock()
 	if uploads != 0 || prunes != 0 {
@@ -1097,19 +1097,19 @@ esac
 	mu.Unlock()
 	out.Reset()
 	errOut.Reset()
-	if c := K8sMain(context.Background(), []string{"sync", "--cluster-id", "c-pend", "--all-namespaces", "--prune-missing", "--ci", "--url", srv.URL, "--ca", caFile}, &out, &errOut, env); c != 1 {
-		t.Fatalf("isolated pending pod with --prune-missing should exit 1, got %d", c)
+	if c := K8sMain(context.Background(), []string{"sync", "--cluster-id", "c-pend", "--all-namespaces", "--prune-missing", "--ci", "--url", srv.URL, "--ca", caFile}, &out, &errOut, env); c != ExitIncompleteDiscovery {
+		t.Fatalf("isolated pending pod with --prune-missing should exit %d, got %d", ExitIncompleteDiscovery, c)
 	}
 	mu.Lock()
 	if uploads != 1 || prunes != 0 {
 		t.Fatalf("expected 1 healthy upload and 0 prunes, got uploads=%d prunes=%d", uploads, prunes)
 	}
 	mu.Unlock()
-	// Also without --prune-missing: must still exit 1 and report incomplete discovery counts!
+	// Also without --prune-missing: must still exit 3 and report incomplete discovery counts!
 	out.Reset()
 	errOut.Reset()
-	if c := K8sMain(context.Background(), []string{"sync", "--cluster-id", "c-pend", "--all-namespaces", "--ci", "--url", srv.URL, "--ca", caFile}, &out, &errOut, env); c != 1 || !strings.Contains(errOut.String(), "discovery was incomplete") || strings.Contains(errOut.String(), "worker") {
-		t.Fatalf("incomplete discovery without --prune-missing must exit 1 with counts-only warning: code=%d stderr=%q", c, errOut.String())
+	if c := K8sMain(context.Background(), []string{"sync", "--cluster-id", "c-pend", "--all-namespaces", "--ci", "--url", srv.URL, "--ca", caFile}, &out, &errOut, env); c != ExitIncompleteDiscovery || !strings.Contains(errOut.String(), "discovery was incomplete") || strings.Contains(errOut.String(), "worker") {
+		t.Fatalf("incomplete discovery without --prune-missing must exit %d with counts-only warning: code=%d stderr=%q", ExitIncompleteDiscovery, c, errOut.String())
 	}
 }
 
@@ -1533,8 +1533,8 @@ func TestNonGitDiscoveryDepthFlagsAndDiagnostics(t *testing.T) {
 	// 2. Explicit --max-depth 5 fails closed with exact cause, offending path, limit, mode, git reason, and manifests found.
 	out.Reset()
 	errOut.Reset()
-	if c := PushMain(context.Background(), []string{"--name", "prod/demo", "--repo", repo, "--max-depth", "5", "--review"}, &out, &errOut, testEnvMap(nil)); c != 1 {
-		t.Fatalf("--max-depth 5 should fail closed with exit 1, got %d (stderr=%q)", c, errOut.String())
+	if c := PushMain(context.Background(), []string{"--name", "prod/demo", "--repo", repo, "--max-depth", "5", "--review"}, &out, &errOut, testEnvMap(nil)); c != ExitIncompleteDiscovery {
+		t.Fatalf("--max-depth 5 should fail closed with exit %d, got %d (stderr=%q)", ExitIncompleteDiscovery, c, errOut.String())
 	}
 	msg := errOut.String()
 	for _, want := range []string{"depth limit", "5", "a/b/c/d/e/f", "filesystem", "manifests found: 1", "--max-depth", "--exclude", "--manifest"} {
@@ -1547,8 +1547,8 @@ func TestNonGitDiscoveryDepthFlagsAndDiagnostics(t *testing.T) {
 	out.Reset()
 	errOut.Reset()
 	apiKey := testIngestAPIKey(0x81)
-	if c := PushMain(context.Background(), []string{"--name", "prod/demo", "--repo", repo, "--max-depth", "5", "--ci"}, &out, &errOut, testEnvMap(map[string]string{"PATKP_API_KEY": apiKey})); c != 1 {
-		t.Fatalf("--max-depth 5 --ci should fail closed with exit 1, got %d (stderr=%q)", c, errOut.String())
+	if c := PushMain(context.Background(), []string{"--name", "prod/demo", "--repo", repo, "--max-depth", "5", "--ci"}, &out, &errOut, testEnvMap(map[string]string{"PATKP_API_KEY": apiKey})); c != ExitIncompleteDiscovery {
+		t.Fatalf("--max-depth 5 --ci should fail closed with exit %d, got %d (stderr=%q)", ExitIncompleteDiscovery, c, errOut.String())
 	}
 	ciMsg := errOut.String()
 	for _, want := range []string{"depth limit", "5", "filesystem", "manifests found: 1"} {
@@ -1608,8 +1608,8 @@ func TestNonGitDiscoveryDepthFlagsAndDiagnostics(t *testing.T) {
 	}
 	out.Reset()
 	errOut.Reset()
-	if c := PushMain(context.Background(), []string{"--name", "prod/demo", "--repo", entryRepo, "--review"}, &out, &errOut, testEnvMap(nil)); c != 1 {
-		t.Fatalf("entry limit should exit 1, got %d", c)
+	if c := PushMain(context.Background(), []string{"--name", "prod/demo", "--repo", entryRepo, "--review"}, &out, &errOut, testEnvMap(nil)); c != ExitIncompleteDiscovery {
+		t.Fatalf("entry limit should exit %d, got %d", ExitIncompleteDiscovery, c)
 	}
 	if !strings.Contains(errOut.String(), "entry limit (3)") || !strings.Contains(errOut.String(), "manifests found: 1") {
 		t.Fatalf("unexpected entry-limit diagnostic: %q", errOut.String())
@@ -1639,7 +1639,7 @@ func TestNonGitDiscoveryDepthFlagsAndDiagnostics(t *testing.T) {
 		t.Setenv("PATH", fakeBin+string(os.PathListSeparator)+os.Getenv("PATH"))
 		out.Reset()
 		errOut.Reset()
-		if c := PushMain(context.Background(), []string{"--name", "prod/demo", "--repo", repo, "--max-depth", "5", "--review"}, &out, &errOut, testEnvMap(nil)); c != 1 {
+		if c := PushMain(context.Background(), []string{"--name", "prod/demo", "--repo", repo, "--max-depth", "5", "--review"}, &out, &errOut, testEnvMap(nil)); c != ExitIncompleteDiscovery {
 			t.Fatalf("stub dubious-ownership git with --max-depth 5 should fail closed, got %d", c)
 		}
 		if !strings.Contains(errOut.String(), "dubious ownership") || strings.Contains(errOut.String(), "/mnt/c/work") {
@@ -1658,7 +1658,7 @@ func TestNonGitDiscoveryDepthFlagsAndDiagnostics(t *testing.T) {
 
 		out.Reset()
 		errOut.Reset()
-		if c := PushMain(context.Background(), []string{"--name", "prod/demo", "--repo", unreadableRepo, "--review"}, &out, &errOut, testEnvMap(nil)); c != 1 {
+		if c := PushMain(context.Background(), []string{"--name", "prod/demo", "--repo", unreadableRepo, "--review"}, &out, &errOut, testEnvMap(nil)); c != ExitIncompleteDiscovery {
 			t.Fatalf("unreadable dir should fail closed, got %d", c)
 		}
 		if !strings.Contains(errOut.String(), "unreadable directory") || !strings.Contains(errOut.String(), "secret-dir") {
@@ -1666,7 +1666,7 @@ func TestNonGitDiscoveryDepthFlagsAndDiagnostics(t *testing.T) {
 		}
 		out.Reset()
 		errOut.Reset()
-		if c := PushMain(context.Background(), []string{"--name", "prod/demo", "--repo", unreadableRepo, "--ci"}, &out, &errOut, testEnvMap(map[string]string{"PATKP_API_KEY": apiKey})); c != 1 {
+		if c := PushMain(context.Background(), []string{"--name", "prod/demo", "--repo", unreadableRepo, "--ci"}, &out, &errOut, testEnvMap(map[string]string{"PATKP_API_KEY": apiKey})); c != ExitIncompleteDiscovery {
 			t.Fatalf("unreadable dir --ci should fail closed, got %d", c)
 		}
 		if !strings.Contains(errOut.String(), "unreadable directory") || strings.Contains(errOut.String(), "secret-dir") {
@@ -1729,7 +1729,7 @@ esac
 	if c := K8sMain(context.Background(), []string{
 		"sync", "--namespace", "prod", "--workload", "deployment/api", "--container", "app",
 		"--repo", repo, "--max-depth", "5", "--review",
-	}, &out, &errOut, testEnvMap(nil)); c != 1 || !strings.Contains(errOut.String(), "depth limit (5)") {
+	}, &out, &errOut, testEnvMap(nil)); c != ExitIncompleteDiscovery || !strings.Contains(errOut.String(), "depth limit (5)") {
 		t.Fatalf("k8s sync --max-depth 5 should fail with depth limit: code=%d stderr=%q", c, errOut.String())
 	}
 	out.Reset()

@@ -28,9 +28,15 @@ func TestK8sAndPushCLIDispatchAndHelpHygiene(t *testing.T) {
 		{"patkp", "help", "k8s"},
 		{"patkp", "help", "push"},
 		{"patkp", "help", "timestamp"},
+		{"patkp", "help", "doctor"},
+		{"patkp", "help", "privacy"},
+		{"patkp", "help", "auth"},
 		{"patkp", "k8s", "--help"},
 		{"patkp", "push", "--help"},
 		{"patkp", "timestamp", "--help"},
+		{"patkp", "doctor", "--help"},
+		{"patkp", "privacy", "--help"},
+		{"patkp", "auth", "--help"},
 	} {
 		var buf bytes.Buffer
 		if err := runWithOutput(argv, &buf); err != nil {

@@ -556,8 +556,8 @@ esac
 		mu.Lock()
 		prunesAfter := len(prunes)
 		mu.Unlock()
-		if code != 1 || prunesAfter != prunesBefore || !strings.Contains(errOut.String(), "prune-missing suppressed") {
-			t.Fatalf("KC6 RBAC denial must exit 1 and suppress prune: code=%d prunes=%d->%d err=%s", code, prunesBefore, prunesAfter, errOut.String())
+		if code != ExitIncompleteDiscovery || prunesAfter != prunesBefore || !strings.Contains(errOut.String(), "prune-missing suppressed") {
+			t.Fatalf("KC6 RBAC denial must exit %d (incomplete discovery) and suppress prune: code=%d prunes=%d->%d err=%s", ExitIncompleteDiscovery, code, prunesBefore, prunesAfter, errOut.String())
 		}
 	})
 
@@ -630,8 +630,8 @@ esac
 		mu.Lock()
 		prunesAfter := len(prunes)
 		mu.Unlock()
-		if code != 1 || prunesAfter != prunesBefore || !strings.Contains(errOut.String(), "prune-missing suppressed") {
-			t.Fatalf("denied nodes in fleet prune must exit 1 and suppress prune: code=%d prunes=%d->%d err=%s", code, prunesBefore, prunesAfter, errOut.String())
+		if code != ExitIncompleteDiscovery || prunesAfter != prunesBefore || !strings.Contains(errOut.String(), "prune-missing suppressed") {
+			t.Fatalf("denied nodes in fleet prune must exit %d (incomplete discovery) and suppress prune: code=%d prunes=%d->%d err=%s", ExitIncompleteDiscovery, code, prunesBefore, prunesAfter, errOut.String())
 		}
 	})
 
@@ -947,8 +947,8 @@ esac
 		mu.Lock()
 		prunesAfter = len(prunes)
 		mu.Unlock()
-		if code != 1 || prunesAfter != prunesBefore || !strings.Contains(errOut.String(), "prune-missing suppressed") {
-			t.Fatalf("denied list nodes with multi-arch completed pod must exit 1 and suppress prune: code=%d prunes=%d->%d err=%s", code, prunesBefore, prunesAfter, errOut.String())
+		if code != ExitIncompleteDiscovery || prunesAfter != prunesBefore || !strings.Contains(errOut.String(), "prune-missing suppressed") {
+			t.Fatalf("denied list nodes with multi-arch completed pod must exit %d (incomplete discovery) and suppress prune: code=%d prunes=%d->%d err=%s", ExitIncompleteDiscovery, code, prunesBefore, prunesAfter, errOut.String())
 		}
 	})
 
