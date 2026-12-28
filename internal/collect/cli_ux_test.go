@@ -407,7 +407,7 @@ func TestAuthTestCommand(t *testing.T) {
 		b, _ := io.ReadAll(r.Body)
 		gotBodyLen = len(b)
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"status":"ok","scope_kind":"project","expires_at":"2027-06-01T00:00:00Z"}`))
+		_, _ = w.Write([]byte(`{"status":"ok","key_prefix":"pk_api_test","scope_kind":"project","grants":["ingest:write","ingest:prune"],"expires_at":"2027-06-01T00:00:00Z"}`))
 	}))
 	defer srv.Close()
 	caFile := writeTestServerCA(t, srv)
@@ -424,7 +424,7 @@ func TestAuthTestCommand(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &rep); err != nil {
 		t.Fatalf("invalid json: %v\n%s", err, out.String())
 	}
-	if !rep.OK || rep.ScopeKind != "project" || rep.ExpiresAt != "2027-06-01T00:00:00Z" || rep.ExitCode != 0 {
+	if !rep.OK || rep.KeyPrefix != "pk_api_test" || rep.ScopeKind != "project" || len(rep.Grants) != 2 || rep.Grants[0] != "ingest:write" || rep.ExpiresAt != "2027-06-01T00:00:00Z" || rep.ExitCode != 0 {
 		t.Fatalf("unexpected auth report: %+v", rep)
 	}
 	if strings.Contains(out.String(), apiKey) || strings.Contains(errOut.String(), apiKey) {
@@ -434,7 +434,7 @@ func TestAuthTestCommand(t *testing.T) {
 	// Text output check.
 	out.Reset()
 	errOut.Reset()
-	if c := AuthMain(context.Background(), []string{"test", "--url", srv.URL, "--ca", caFile}, &out, &errOut, env); c != ExitSuccess || !strings.Contains(out.String(), "scope_kind: project") {
+	if c := AuthMain(context.Background(), []string{"test", "--url", srv.URL, "--ca", caFile}, &out, &errOut, env); c != ExitSuccess || !strings.Contains(out.String(), "scope_kind: project") || !strings.Contains(out.String(), "grants: ingest:write, ingest:prune") {
 		t.Fatalf("auth test text failed: code=%d out=%q err=%q", c, out.String(), errOut.String())
 	}
 

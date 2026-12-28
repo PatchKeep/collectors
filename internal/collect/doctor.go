@@ -33,16 +33,19 @@ const (
 // AuthTestReport is the machine-readable output of `patkp auth test` and
 // `patkp doctor --check-auth`. It never includes raw API keys or tokens.
 type AuthTestReport struct {
-	Schema       string `json:"schema,omitempty"`
-	Status       string `json:"status"`
-	OK           bool   `json:"ok"`
-	ScopeKind    string `json:"scope_kind,omitempty"`
-	ExpiresAt    string `json:"expires_at,omitempty"`
-	HTTPStatus   int    `json:"http_status,omitempty"`
-	Retryable    bool   `json:"retryable"`
-	ExitCode     int    `json:"exit_code"`
-	ErrorCode    string `json:"error_code,omitempty"`
-	ErrorMessage string `json:"error_message,omitempty"`
+	Schema         string   `json:"schema,omitempty"`
+	Status         string   `json:"status"`
+	OK             bool     `json:"ok"`
+	KeyPrefix      string   `json:"key_prefix,omitempty"`
+	ScopeKind      string   `json:"scope_kind,omitempty"`
+	TargetSourceID string   `json:"target_source_id,omitempty"`
+	Grants         []string `json:"grants,omitempty"`
+	ExpiresAt      string   `json:"expires_at,omitempty"`
+	HTTPStatus     int      `json:"http_status,omitempty"`
+	Retryable      bool     `json:"retryable"`
+	ExitCode       int      `json:"exit_code"`
+	ErrorCode      string   `json:"error_code,omitempty"`
+	ErrorMessage   string   `json:"error_message,omitempty"`
 }
 
 // DoctorReport is the machine-readable output of `patkp doctor`.
@@ -186,7 +189,7 @@ Usage:
   patkp auth test [--url ORIGIN] [--ca FILE] [--output text|json]
 
 Environment:
-  PATKP_API_KEY         Project or source API key (pk_ing_...); fallback: PATCHKEEP_API_KEY
+  PATKP_API_KEY         Project or source API key (pk_api_...); fallback: PATCHKEEP_API_KEY
 
 Flags:
   --url ORIGIN          Inbound HTTPS origin (default https://inbound.patkp.com)
@@ -254,9 +257,15 @@ func emitAuthTestReport(out, errOut io.Writer, outputFmt string, rep AuthTestRep
 		return rep.ExitCode
 	}
 	if rep.OK {
-		fmt.Fprintf(out, "Auth check: OK (write-only ingest key)\n")
+		fmt.Fprintf(out, "Auth check: OK\n")
+		if rep.KeyPrefix != "" {
+			fmt.Fprintf(out, "  key_prefix: %s\n", rep.KeyPrefix)
+		}
 		if rep.ScopeKind != "" {
 			fmt.Fprintf(out, "  scope_kind: %s\n", rep.ScopeKind)
+		}
+		if len(rep.Grants) > 0 {
+			fmt.Fprintf(out, "  grants: %s\n", strings.Join(rep.Grants, ", "))
 		}
 		if rep.ExpiresAt != "" {
 			fmt.Fprintf(out, "  expires_at: %s\n", rep.ExpiresAt)
@@ -330,9 +339,12 @@ func performAuthCheck(ctx context.Context, origin, caFile string, env Env) AuthT
 
 	if resp.StatusCode == http.StatusOK {
 		var parsed struct {
-			Status    string `json:"status"`
-			ScopeKind string `json:"scope_kind"`
-			ExpiresAt string `json:"expires_at"`
+			Status         string   `json:"status"`
+			KeyPrefix      string   `json:"key_prefix"`
+			ScopeKind      string   `json:"scope_kind"`
+			TargetSourceID string   `json:"target_source_id"`
+			Grants         []string `json:"grants"`
+			ExpiresAt      string   `json:"expires_at"`
 		}
 		if err := json.Unmarshal(body, &parsed); err != nil {
 			return AuthTestReport{
@@ -344,18 +356,40 @@ func performAuthCheck(ctx context.Context, origin, caFile string, env Env) AuthT
 				ErrorMessage: "PatchKeep returned a malformed auth check response",
 			}
 		}
+		keyPrefix := strings.TrimSpace(parsed.KeyPrefix)
+		if hasASCIIControlChars(keyPrefix) || len(keyPrefix) > 32 {
+			keyPrefix = ""
+		}
 		scopeKind := sanitizeIngestStatusHeader(parsed.ScopeKind)
+		targetSourceID := strings.TrimSpace(parsed.TargetSourceID)
+		if hasASCIIControlChars(targetSourceID) || len(targetSourceID) > 64 {
+			targetSourceID = ""
+		}
+		var grants []string
+		for _, g := range parsed.Grants {
+			g = strings.TrimSpace(g)
+			if g == "" || len(g) > 32 || hasASCIIControlChars(g) {
+				continue
+			}
+			grants = append(grants, g)
+			if len(grants) >= 16 {
+				break
+			}
+		}
 		expiresAt := strings.TrimSpace(parsed.ExpiresAt)
 		if hasASCIIControlChars(expiresAt) || len(expiresAt) > 64 {
 			expiresAt = ""
 		}
 		return AuthTestReport{
-			Status:     "ok",
-			OK:         true,
-			ScopeKind:  scopeKind,
-			ExpiresAt:  expiresAt,
-			HTTPStatus: resp.StatusCode,
-			ExitCode:   ExitSuccess,
+			Status:         "ok",
+			OK:             true,
+			KeyPrefix:      keyPrefix,
+			ScopeKind:      scopeKind,
+			TargetSourceID: targetSourceID,
+			Grants:         grants,
+			ExpiresAt:      expiresAt,
+			HTTPStatus:     resp.StatusCode,
+			ExitCode:       ExitSuccess,
 		}
 	}
 

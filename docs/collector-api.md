@@ -22,7 +22,7 @@ PatchKeep separates client interactions across isolated HTTPS origins so that wr
 Custom clients typically follow one of two paths:
 
 1. **Source-scoped reporting (`POST /v1/reports`)** — Best for workstations, servers, desktop apps, and manually paired sources. Obtain a source-scoped Report token via browser pairing (`POST /v1/pair` -> `POST /v1/pair/poll`) or an exported setup file (`patchkeep_setup: 1`), then post minimized component snapshots to `POST /v1/reports`. Optionally poll `https://alert.patkp.com` with the accompanying Summary token to show evaluation progress and finding counts.
-2. **API-key managed ingest (`POST /v1/ingest` and `POST /v1/ingest/prune`)** — Best for stateless CI/CD pipelines and Kubernetes fleet sync. Authenticate with a `pk_ing_` API key from the environment (`PATKP_API_KEY`), identify workloads by a deterministic `external_key`, and optionally prune retired workloads after a complete fleet discovery.
+2. **API-key managed ingest (`POST /v1/ingest` and `POST /v1/ingest/prune`)** — Best for stateless CI/CD pipelines and Kubernetes fleet sync. Authenticate with a `pk_api_` API key from the environment (`PATKP_API_KEY`), identify workloads by a deterministic `external_key`, and optionally prune retired workloads after a complete fleet discovery.
 
 ---
 
@@ -45,7 +45,7 @@ Every compliant client must enforce these transport rules:
 | Credential | Format | Where Sent | Scope & Lifetime |
 | --- | --- | --- | --- |
 | **Report token** | 43-char unpadded base64url (32 random bytes, `^[A-Za-z0-9_-]{43}$`) | `Authorization: Bearer <token>` on `POST /v1/reports` | Write-only to one source. Valid until rotated or source removed. |
-| **Ingest API key** | `pk_ing_` + 43-char unpadded base64url (32 random bytes) | `Authorization: Bearer <key>` on `POST /v1/ingest`, `POST /v1/ingest/prune`, and `POST /v1/ingest/check` | Project-scoped (can auto-provision, update, and prune sources) or source-scoped (can only update its bound active source; `403` on prune or other sources). Both scopes can call `POST /v1/ingest/check` to verify key status. |
+| **Ingest API key** | `pk_api_` + 43-char unpadded base64url (32 random bytes) | `Authorization: Bearer <key>` on `POST /v1/ingest`, `POST /v1/ingest/prune`, and `POST /v1/ingest/check` | Project-scoped (can auto-provision, update, and prune sources) or source-scoped (can only update its bound active source; `403` on prune or other sources). Both scopes can call `POST /v1/ingest/check` to verify key status. |
 | **Summary token** | 43-char unpadded base64url (32 random bytes) | `Authorization: Bearer <token>` on `GET /v1/alerts/sources/{source_id}/claims/{run_id}` and `GET /v1/alerts/summary` | Read-only count summaries for a project or source. Cannot read package/project names or write reports. |
 | **CLI grant (`cli_token`)** | Opaque base64url token (32–128 chars) | JSON body field `cli_token` on `POST /v1/cli/sources` (never in `Authorization` header) | Add-only, project-scoped, bound to the approving browser session (`expires_at`, up to `max_sources` new sources, typically 64). Cannot read, rotate, or delete sources. |
 | **Pairing `poll_secret`** | Opaque base64url token (32–128 chars) | JSON body field `poll_secret` on `POST /v1/pair/poll` | Single-use secret proving the poller started the pairing session. Expires after `expires_in` seconds (600 s). |
@@ -353,7 +353,7 @@ Creates or updates a managed source identified by `external_key` and submits a s
 **Request headers**
 | Header | Required | Value |
 | --- | --- | --- |
-| `Authorization` | Yes | `Bearer pk_ing_<43-char-base64url>` |
+| `Authorization` | Yes | `Bearer pk_api_<43-char-base64url>` |
 | `Content-Type` | Yes | `application/json` |
 | `X-PK-Schedule` | No | Recommended: `ci` for CI/CD pipelines, or `manual` / `cron` / `launchd` / `schtasks` / `desktop` |
 
@@ -421,7 +421,7 @@ Error responses on `403`, `409`, and `429` may include a JSON body `{"status": "
 | `202` | — | Continue | Staged chunk accepted (`X-PK-Ingest-Status: stored`); send remaining chunks. |
 | `204` | — | Done | Ingest committed or idempotently handled (`X-PK-Ingest-Status: accepted \| deduplicated \| superseded \| presence_only \| unresolved_recorded`). |
 | `400` | — | No | Invalid JSON, unknown field, oversize body, or schema violation. |
-| `401` | — | No | Invalid, expired, or revoked `pk_ing_` API key. |
+| `401` | — | No | Invalid, expired, or revoked `pk_api_` API key. |
 | `403` | `"forbidden"` | No | API key scope refused the upload (e.g. source-scoped key targeting another `external_key` or an auto-retired source). |
 | `408` | — | **Yes** | Upload body read timed out. |
 | `409` | `"ignored"` or `"removed"` | No | Workload was manually removed or excluded in PatchKeep Console. In fleet mode, treat as an expected skip rather than a hard failure. |
@@ -440,7 +440,7 @@ Error responses on `403`, `409`, and `429` may include a JSON body `{"status": "
 
 Authoritatively reports the complete set of currently active `external_key` values for a `sync_group` (and optional `scope_key`), allowing the server to retire workloads absent from the fleet (subject to server-side grace periods, e.g. 24 h).
 
-**Requires a project-scoped `pk_ing_` API key.** Source-scoped keys receive `403 Forbidden` (`{"status":"forbidden"}`). Maximum request body size is **256 KiB**.
+**Requires a project-scoped `pk_api_` API key.** Source-scoped keys receive `403 Forbidden` (`{"status":"forbidden"}`). Maximum request body size is **256 KiB**.
 
 **Request body**
 ```json
@@ -473,21 +473,27 @@ Authoritatively reports the complete set of currently active `external_key` valu
 
 ### 6.3 `POST /v1/ingest/check`
 
-Verifies that a `pk_ing_` API key is valid and active without creating any source or observation and without exposing project IDs, labels, or inventory data.
+Verifies that a `pk_api_` API key is valid and active without creating any source or observation and without exposing project IDs, labels, or inventory data.
 
 **Request**
-- `Authorization: Bearer pk_ing_<43-char-base64url>`
+- `Authorization: Bearer pk_api_<43-char-base64url>`
 - Body: empty or `{}` (at most `4 KiB`). If a `Content-Type` header is sent, it must be `application/json`. Any non-empty JSON object or trailing bytes return `400 Bad Request`.
 
 **Response `200 OK`**
 ```json
 {
+  "schema": "patchkeep.key_self.v1",
   "status": "ok",
+  "key_prefix": "pk_api_7x9Km2",
   "scope_kind": "project",
+  "target_source_id": null,
+  "grants": ["ingest:write", "ingest:prune"],
   "expires_at": "2027-06-01T00:00:00Z"
 }
 ```
 - `scope_kind` is `"project"` or `"source"`.
+- `target_source_id` is present (UUID) when `scope_kind` is `"source"` and `null`/omitted for `"project"` keys.
+- `grants` lists the key's active capability grants.
 - `expires_at` (RFC 3339 UTC) is omitted when the key has no expiration date.
 
 **Error responses:** `400` (unexpected body fields or > 4 KiB), `401` (invalid, expired, or revoked key), `408` (body read timeout), `415` (non-JSON `Content-Type`), `429` (rate limited), `503` (transient backend error).

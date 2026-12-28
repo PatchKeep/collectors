@@ -1394,7 +1394,7 @@ esac
 
 		bodies := [][]byte{[]byte(`{"external_key":"ci/v1/x"}`)}
 		pb := pruneBody{SyncGroup: "c1", SyncSeq: 1, ActiveExternalKeys: []string{"k1"}}
-		apiKey := "pk_ing_" + strings.Repeat("T", 43)
+		apiKey := "pk_api_" + strings.Repeat("T", 43)
 
 		for _, tc := range []struct {
 			name    string

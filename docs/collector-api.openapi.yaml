@@ -278,7 +278,7 @@ paths:
     post:
       tags: [Ingest]
       operationId: ingestInventory
-      summary: Ingest a CI or fleet workload inventory using a pk_ing_ API key
+      summary: Ingest a CI or fleet workload inventory using a pk_api_ API key
       description: |
         Auto-provisions or updates a managed source addressed by `external_key` under the
         API key's project and commits a single or chunked inventory run (up to 16 chunks ×
@@ -313,7 +313,7 @@ paths:
         '400':
           description: Invalid JSON, unknown field, oversize body, or schema violation
         '401':
-          description: Invalid, expired, or revoked `pk_ing_` API key
+          description: Invalid, expired, or revoked `pk_api_` API key
         '403':
           description: API key scope refused the upload (for example a source-scoped key targeting another source or an auto-retired source)
           content:
@@ -358,7 +358,7 @@ paths:
       description: |
         Reports the complete set of active `external_key` values for a `sync_group`
         (and optional `scope_key`). Maximum request body size is 256 KiB. Requires a
-        project-scoped `pk_ing_` API key. Never invoke after partial discovery or
+        project-scoped `pk_api_` API key. Never invoke after partial discovery or
         failed target uploads.
       security:
         - ingestBearer: []
@@ -374,7 +374,7 @@ paths:
         '400':
           description: 'Invalid JSON, unknown field, body > 256 KiB, empty `active_external_keys` without `allow_empty_prune: true`, or any unregistered key'
         '401':
-          description: Invalid, expired, or revoked `pk_ing_` API key
+          description: Invalid, expired, or revoked `pk_api_` API key
         '403':
           description: Source-scoped API keys cannot prune; project-scoped key required
           content:
@@ -406,9 +406,9 @@ paths:
     post:
       tags: [Ingest]
       operationId: checkIngestKey
-      summary: Verify a pk_ing_ API key without creating sources or observations
+      summary: Verify a pk_api_ API key without creating sources or observations
       description: |
-        Self-check endpoint for a `pk_ing_` Ingest API key. Returns only key status,
+        Self-check endpoint for a `pk_api_` Ingest API key. Returns only key status,
         scope kind (`project` or `source`), and optional expiry. Never exposes project
         identifiers, labels, or inventory data, and never mutates state.
       security:
@@ -431,7 +431,7 @@ paths:
         '400':
           description: Malformed JSON, non-empty object, trailing data, or body > 4 KiB
         '401':
-          description: Invalid, expired, or revoked `pk_ing_` API key
+          description: Invalid, expired, or revoked `pk_api_` API key
         '408':
           description: Body read timed out; retryable
         '415':
@@ -674,7 +674,7 @@ components:
     ingestBearer:
       type: http
       scheme: bearer
-      bearerFormat: pk_ing_<43-char unpadded base64url>
+      bearerFormat: pk_api_<43-char unpadded base64url>
       description: Project- or source-scoped Ingest API key (`PATKP_API_KEY`) for `POST /v1/ingest` and `POST /v1/ingest/prune`.
     summaryBearer:
       type: http
@@ -1357,12 +1357,34 @@ components:
       additionalProperties: false
       required: [status, scope_kind]
       properties:
+        schema:
+          type: string
+          const: patchkeep.key_self.v1
         status:
           type: string
           const: ok
+        key_prefix:
+          type: string
         scope_kind:
           type: string
           enum: [project, source]
+        target_source_id:
+          type: string
+          format: uuid
+          nullable: true
+        grants:
+          type: array
+          items:
+            type: string
+            enum:
+              - ingest:write
+              - ingest:prune
+              - summary:read
+              - metrics:read
+              - risk:read
+              - config:read
+              - triage:propose
+              - triage:mark
         expires_at:
           type: string
           format: date-time

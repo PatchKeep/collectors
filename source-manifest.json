@@ -101,11 +101,11 @@
   },
   "docs/collector-api.md": {
     "mode": "100644",
-    "sha256": "ce8788772b993c9b30703c2fd2c5c7217507af0a6db2e6178db3402922ae1100"
+    "sha256": "d2abfac288578c9580d04b85694864b48de44c9a1864019c419e103b306d62b3"
   },
   "docs/collector-api.openapi.yaml": {
     "mode": "100644",
-    "sha256": "50d4ea5ba9f43fda0a69e540f68eea53b43755de229bd68c34832956f1966b46"
+    "sha256": "3000c31c454b6e983be2f3dd9ade218f067de387191308d0774cd17dc7758456"
   },
   "docs/prompts/inventory-format.json": {
     "mode": "100644",
@@ -221,7 +221,7 @@
   },
   "internal/collect/cli_ux_test.go": {
     "mode": "100644",
-    "sha256": "1bd1e232e8b2494967e98ecd629f8016946783aa070a2508c4f33cd0d527fb3f"
+    "sha256": "2cdb40c8469482753d2913138631b15d6e7be289c4c4daace8fd0529e2652eca"
   },
   "internal/collect/collect.go": {
     "mode": "100644",
@@ -281,7 +281,7 @@
   },
   "internal/collect/doctor.go": {
     "mode": "100644",
-    "sha256": "b84df0d421294f3772aba14c35891c6ac470bc3b2d3dc95955459fbaecda6808"
+    "sha256": "c895f278fc6374f65d24c8c8b5b78cea3826ac28f9bafdb53e61b8f743dbf443"
   },
   "internal/collect/ecosystems_test.go": {
     "mode": "100644",
@@ -333,11 +333,11 @@
   },
   "internal/collect/ingest_cli.go": {
     "mode": "100644",
-    "sha256": "57de31833deee58ef436edb5e66bfa0387bc3b764c81dfc987c973368df0f4a0"
+    "sha256": "634b374e87788bc8e87e9a1e10230a03178a9a5b7a95ff3e633c7884fef14ef2"
   },
   "internal/collect/ingest_cli_test.go": {
     "mode": "100644",
-    "sha256": "8c8da91cca10099f237af6529dc9ba25d5f6b6463b38db93b4e987b2bd439634"
+    "sha256": "e9173661954dde70b50352ddc3bbfb405dd838c5415fbe4c19b46436f9517570"
   },
   "internal/collect/interactive.go": {
     "mode": "100644",
@@ -729,7 +729,7 @@
   },
   "internal/reportwire/report.go": {
     "mode": "100644",
-    "sha256": "97e0c9499e0cc9efee78ff59e2f9a62e021c375e3d8dc0c5b074016ec805db80"
+    "sha256": "ecb1836c8d1d02dfbc2e928f6ee8bfd00fcc50092c82e04f509023cf45b9647f"
   },
   "internal/reportwire/report_test.go": {
     "mode": "100644",

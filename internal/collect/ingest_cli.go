@@ -117,7 +117,7 @@ func readIngestAPIKey(env Env) (string, error) {
 		return "", errors.New("PATKP_API_KEY environment variable is required (API keys are read from the environment, never CLI flags)")
 	}
 	if !validIngestAPIKey(raw) {
-		return "", errors.New("PATKP_API_KEY is malformed (expected pk_ing_<43-char-token>)")
+		return "", errors.New("PATKP_API_KEY is malformed (expected pk_api_<43-char-token>)")
 	}
 	return raw, nil
 }
@@ -1769,7 +1769,7 @@ Usage:
   patkp k8s sync --manifest patchkeep.yaml [--concurrency N] [--deploy-ts MS|RFC3339] [--ci]
 
 Environment:
-  PATKP_API_KEY         Project or source API key (pk_ing_...); fallback: PATCHKEEP_API_KEY
+  PATKP_API_KEY         Project or source API key (pk_api_...); fallback: PATCHKEEP_API_KEY
   PATKP_NEUTRAL_SALT    Optional HMAC key for --neutral-labels
 
 Flags:
@@ -3457,7 +3457,7 @@ Usage:
   patkp push --name LABEL [--image REF] [--platform OS/ARCH] [--repo DIR] [--sbom FILE] [--binary FILE] [--deploy-ts MS|RFC3339] [--ci]
 
 Environment:
-  PATKP_API_KEY         Project or source API key (pk_ing_...); fallback: PATCHKEEP_API_KEY
+  PATKP_API_KEY         Project or source API key (pk_api_...); fallback: PATCHKEEP_API_KEY
   PATKP_NEUTRAL_SALT    Optional HMAC key for --neutral-labels
 
 Flags:

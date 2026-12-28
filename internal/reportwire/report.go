@@ -12,8 +12,8 @@ const (
 	// MaxChunks bounds a staged run. MaxRows bounds one request.
 	MaxChunks = 16
 	MaxRows   = 4096
-	// APIKeyPrefix identifies write-only project ingest keys.
-	APIKeyPrefix = "pk_ing_"
+	// APIKeyPrefix identifies unified grant-scoped PatchKeep API keys.
+	APIKeyPrefix = "pk_api_"
 )
 
 // Closed vocabularies for Kubernetes observation evidence levels and
