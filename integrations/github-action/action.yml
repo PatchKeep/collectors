@@ -1,0 +1,311 @@
+name: "PatchKeep Inventory Push & K8s Sync"
+description: "Verify and run the static patkp CLI in CI (push or k8s-sync) with atomic JSON receipts and documented exit codes."
+branding:
+  icon: "shield"
+  color: "blue"
+
+inputs:
+  mode:
+    description: "Execution mode: push or k8s-sync"
+    required: false
+    default: "push"
+  version:
+    description: "PatchKeep CLI release channel/version segment (e.g. v0.1)"
+    required: false
+    default: "v0.1"
+  sha256:
+    description: "Optional pinned 64-hex SHA256 digest for the target platform binary (when omitted, verified against SHA256SUMS)"
+    required: false
+    default: ""
+  dl-origin:
+    description: "HTTPS download origin for patkp binaries and SHA256SUMS"
+    required: false
+    default: "https://patkp.com"
+  name:
+    description: "Stable service or deployment label (--name, required for push)"
+    required: false
+    default: ""
+  repository:
+    description: "Local repository directory to scan (--repo)"
+    required: false
+    default: ""
+  image:
+    description: "Remote OCI image reference to scan (--image, push mode)"
+    required: false
+    default: ""
+  platform:
+    description: "Target OS/arch platform (--platform, e.g. linux/amd64)"
+    required: false
+    default: ""
+  binary:
+    description: "Compiled Go binary path (--binary)"
+    required: false
+    default: ""
+  sbom:
+    description: "CycloneDX or SPDX JSON SBOM path (--sbom)"
+    required: false
+    default: ""
+  namespace:
+    description: "Kubernetes namespace (--namespace, k8s-sync mode)"
+    required: false
+    default: ""
+  workload:
+    description: "Kubernetes workload kind/name (--workload, k8s-sync mode)"
+    required: false
+    default: ""
+  container:
+    description: "Kubernetes container name (--container, k8s-sync mode)"
+    required: false
+    default: ""
+  deploy-ts:
+    description: "Deploy-start timestamp in Unix ms or RFC3339 (--deploy-ts)"
+    required: false
+    default: ""
+  run-id:
+    description: "Explicit run UUID for idempotent retries (--run-id)"
+    required: false
+    default: ""
+  receipt:
+    description: "Path for atomic JSON receipt output (--receipt); defaults to RUNNER_TEMP/patkp-receipt.json"
+    required: false
+    default: ""
+  output:
+    description: "CLI stdout format: text or json (--output)"
+    required: false
+    default: "text"
+  extra-args:
+    description: "Optional additional whitespace-separated flags passed to patkp"
+    required: false
+    default: ""
+
+outputs:
+  receipt-path:
+    description: "Path to the JSON receipt written by patkp"
+    value: ${{ steps.run-patkp.outputs.receipt-path }}
+  status:
+    description: "Receipt status (ok, reviewed, or error)"
+    value: ${{ steps.run-patkp.outputs.status }}
+  exit-code:
+    description: "Documented numeric exit code returned by patkp"
+    value: ${{ steps.run-patkp.outputs.exit-code }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Resolve, verify, and run patkp
+      id: run-patkp
+      shell: bash
+      env:
+        INPUT_MODE: ${{ inputs.mode }}
+        INPUT_VERSION: ${{ inputs.version }}
+        INPUT_SHA256: ${{ inputs.sha256 }}
+        INPUT_DL_ORIGIN: ${{ inputs.dl-origin }}
+        INPUT_NAME: ${{ inputs.name }}
+        INPUT_REPOSITORY: ${{ inputs.repository }}
+        INPUT_IMAGE: ${{ inputs.image }}
+        INPUT_PLATFORM: ${{ inputs.platform }}
+        INPUT_BINARY: ${{ inputs.binary }}
+        INPUT_SBOM: ${{ inputs.sbom }}
+        INPUT_NAMESPACE: ${{ inputs.namespace }}
+        INPUT_WORKLOAD: ${{ inputs.workload }}
+        INPUT_CONTAINER: ${{ inputs.container }}
+        INPUT_DEPLOY_TS: ${{ inputs.deploy-ts }}
+        INPUT_RUN_ID: ${{ inputs.run-id }}
+        INPUT_RECEIPT: ${{ inputs.receipt }}
+        INPUT_OUTPUT: ${{ inputs.output }}
+        INPUT_EXTRA_ARGS: ${{ inputs.extra-args }}
+      run: |
+        set -euo pipefail
+
+        # Validate version segment and download origin before touching paths or URLs.
+        if ! [[ "$INPUT_VERSION" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
+          echo "::error::Invalid version input (expected alphanumeric release segment)" >&2
+          exit 2
+        fi
+        DL_ORIGIN="${INPUT_DL_ORIGIN%/}"
+        if ! [[ "$DL_ORIGIN" =~ ^https://[^[:space:]/@?#]+$ ]]; then
+          echo "::error::Invalid dl-origin (expected https://host with no path or query)" >&2
+          exit 2
+        fi
+        if [[ -n "$INPUT_SHA256" ]] && ! [[ "$INPUT_SHA256" =~ ^[0-9a-fA-F]{64}$ ]]; then
+          echo "::error::Invalid sha256 input (expected 64-character hex digest)" >&2
+          exit 2
+        fi
+        if [[ -z "${PATKP_API_KEY:-}" && -z "${PATCHKEEP_API_KEY:-}" ]]; then
+          echo "::error::PATKP_API_KEY environment variable is required (pass via env:, never as an action input)" >&2
+          exit 2
+        fi
+
+        # Resolve platform asset name.
+        OS_NAME="$(uname -s)"
+        ARCH_NAME="$(uname -m)"
+        case "${OS_NAME}:${ARCH_NAME}" in
+          Linux:x86_64|Linux:amd64)
+            ASSET="patkp-linux-x86_64"
+            CACHE_ARCH="linux-amd64"
+            ;;
+          Linux:aarch64|Linux:arm64)
+            ASSET="patkp-linux-aarch64"
+            CACHE_ARCH="linux-arm64"
+            ;;
+          Darwin:arm64)
+            ASSET="patkp-mac-arm64"
+            CACHE_ARCH="darwin-arm64"
+            ;;
+          Darwin:x86_64)
+            ASSET="patkp-mac-x86_64"
+            CACHE_ARCH="darwin-amd64"
+            ;;
+          *)
+            echo "::error::Unsupported runner platform: ${OS_NAME}/${ARCH_NAME}" >&2
+            exit 2
+            ;;
+        esac
+
+        sha256_file() {
+          if command -v sha256sum >/dev/null 2>&1; then
+            sha256sum "$1" | awk '{print tolower($1)}'
+          elif command -v shasum >/dev/null 2>&1; then
+            shasum -a 256 "$1" | awk '{print tolower($1)}'
+          else
+            echo "::error::Neither sha256sum nor shasum is available for checksum verification" >&2
+            exit 2
+          fi
+        }
+
+        DL_BASE="${DL_ORIGIN}/dl/${INPUT_VERSION}"
+        EXPECTED_SHA=""
+        if [[ -n "$INPUT_SHA256" ]]; then
+          EXPECTED_SHA="$(printf '%s' "$INPUT_SHA256" | tr '[:upper:]' '[:lower:]')"
+        else
+          SUMS_TMP="$(mktemp "${RUNNER_TEMP:-/tmp}/patkp-sums.XXXXXX")"
+          trap 'rm -f "$SUMS_TMP"' EXIT
+          curl -fsSL --proto '=https' --tlsv1.2 --retry 3 --retry-delay 2 "${DL_BASE}/SHA256SUMS" -o "$SUMS_TMP"
+          EXPECTED_SHA="$(awk -v asset="$ASSET" '$2 == asset {print tolower($1); exit}' "$SUMS_TMP")"
+          if ! [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::Could not find valid SHA256 digest for ${ASSET} in ${DL_BASE}/SHA256SUMS" >&2
+            exit 2
+          fi
+        fi
+
+        # Cache binary by version + platform under RUNNER_TOOL_CACHE (always re-verifying SHA256).
+        CACHE_BASE="${RUNNER_TOOL_CACHE:-${HOME}/.cache}"
+        CACHE_DIR="${CACHE_BASE}/patkp/${INPUT_VERSION}/${CACHE_ARCH}"
+        BIN_PATH="${CACHE_DIR}/patkp"
+        mkdir -p "$CACHE_DIR"
+
+        NEED_DOWNLOAD=1
+        if [[ -x "$BIN_PATH" ]]; then
+          GOT_SHA="$(sha256_file "$BIN_PATH")"
+          if [[ "$GOT_SHA" == "$EXPECTED_SHA" ]]; then
+            NEED_DOWNLOAD=0
+          fi
+        fi
+
+        if [[ "$NEED_DOWNLOAD" -eq 1 ]]; then
+          BIN_TMP="$(mktemp "${CACHE_DIR}/.patkp-download.XXXXXX")"
+          curl -fsSL --proto '=https' --tlsv1.2 --retry 3 --retry-delay 2 "${DL_BASE}/${ASSET}" -o "$BIN_TMP"
+          GOT_SHA="$(sha256_file "$BIN_TMP")"
+          if [[ "$GOT_SHA" != "$EXPECTED_SHA" ]]; then
+            rm -f "$BIN_TMP"
+            echo "::error::SHA256 mismatch for ${ASSET}: expected ${EXPECTED_SHA}, got ${GOT_SHA}" >&2
+            exit 2
+          fi
+          chmod 0755 "$BIN_TMP"
+          mv -f "$BIN_TMP" "$BIN_PATH"
+        fi
+
+        RECEIPT_PATH="$INPUT_RECEIPT"
+        if [[ -z "$RECEIPT_PATH" ]]; then
+          RECEIPT_PATH="${RUNNER_TEMP:-/tmp}/patkp-receipt.json"
+        fi
+
+        args=()
+        case "$INPUT_MODE" in
+          push)
+            args+=(push)
+            if [[ -n "$INPUT_NAME" ]]; then
+              args+=(--name "$INPUT_NAME")
+            fi
+            if [[ -n "$INPUT_IMAGE" ]]; then
+              args+=(--image "$INPUT_IMAGE")
+            fi
+            ;;
+          k8s-sync)
+            args+=(k8s sync)
+            if [[ -n "$INPUT_NAMESPACE" ]]; then
+              args+=(--namespace "$INPUT_NAMESPACE")
+            fi
+            if [[ -n "$INPUT_WORKLOAD" ]]; then
+              args+=(--workload "$INPUT_WORKLOAD")
+            fi
+            if [[ -n "$INPUT_CONTAINER" ]]; then
+              args+=(--container "$INPUT_CONTAINER")
+            fi
+            ;;
+          *)
+            echo "::error::Invalid mode '${INPUT_MODE}' (expected 'push' or 'k8s-sync')" >&2
+            exit 2
+            ;;
+        esac
+
+        if [[ -n "$INPUT_REPOSITORY" ]]; then
+          args+=(--repo "$INPUT_REPOSITORY")
+        fi
+        if [[ -n "$INPUT_PLATFORM" ]]; then
+          args+=(--platform "$INPUT_PLATFORM")
+        fi
+        if [[ -n "$INPUT_BINARY" ]]; then
+          args+=(--binary "$INPUT_BINARY")
+        fi
+        if [[ -n "$INPUT_SBOM" ]]; then
+          args+=(--sbom "$INPUT_SBOM")
+        fi
+        if [[ -n "$INPUT_DEPLOY_TS" ]]; then
+          args+=(--deploy-ts "$INPUT_DEPLOY_TS")
+        fi
+        if [[ -n "$INPUT_RUN_ID" ]]; then
+          args+=(--run-id "$INPUT_RUN_ID")
+        fi
+
+        args+=(--ci --receipt "$RECEIPT_PATH")
+        if [[ -n "$INPUT_OUTPUT" ]]; then
+          args+=(--output "$INPUT_OUTPUT")
+        fi
+
+        if [[ -n "$INPUT_EXTRA_ARGS" ]]; then
+          # Split additional flags without glob expansion or shell evaluation.
+          set -f
+          read -r -a extra_tokens <<< "$INPUT_EXTRA_ARGS"
+          set +f
+          if [[ "${#extra_tokens[@]}" -gt 0 ]]; then
+            args+=("${extra_tokens[@]}")
+          fi
+        fi
+
+        set +e
+        "$BIN_PATH" "${args[@]}"
+        EXIT_CODE=$?
+        set -e
+
+        STATUS="error"
+        if [[ -f "$RECEIPT_PATH" ]]; then
+          if command -v python3 >/dev/null 2>&1; then
+            STATUS="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get("status","error"))' "$RECEIPT_PATH" 2>/dev/null || echo "error")"
+          else
+            PARSED="$(grep -m1 '"status"' "$RECEIPT_PATH" | sed -E 's/.*"status"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/' || true)"
+            if [[ -n "$PARSED" ]]; then
+              STATUS="$PARSED"
+            fi
+          fi
+        elif [[ "$EXIT_CODE" -eq 0 ]]; then
+          STATUS="ok"
+        fi
+
+        {
+          echo "receipt-path=${RECEIPT_PATH}"
+          echo "status=${STATUS}"
+          echo "exit-code=${EXIT_CODE}"
+        } >> "$GITHUB_OUTPUT"
+
+        exit "$EXIT_CODE"

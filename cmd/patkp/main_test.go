@@ -27,8 +27,16 @@ func TestK8sAndPushCLIDispatchAndHelpHygiene(t *testing.T) {
 		{"patkp", "--help"},
 		{"patkp", "help", "k8s"},
 		{"patkp", "help", "push"},
+		{"patkp", "help", "timestamp"},
+		{"patkp", "help", "doctor"},
+		{"patkp", "help", "privacy"},
+		{"patkp", "help", "auth"},
 		{"patkp", "k8s", "--help"},
 		{"patkp", "push", "--help"},
+		{"patkp", "timestamp", "--help"},
+		{"patkp", "doctor", "--help"},
+		{"patkp", "privacy", "--help"},
+		{"patkp", "auth", "--help"},
 	} {
 		var buf bytes.Buffer
 		if err := runWithOutput(argv, &buf); err != nil {
@@ -216,6 +224,47 @@ func TestRejectsUnknownCommands(t *testing.T) {
 			if err == nil || err.Error() != "expected a valid command; run 'patkp --help' for usage" || out.Len() != 0 {
 				t.Errorf("unexpected dispatch for %v: %q %v", args, out.String(), err)
 			}
+		}
+	}
+}
+
+func TestTimestampSubcommandDispatch(t *testing.T) {
+	var out bytes.Buffer
+	if err := runWithOutput([]string{"patkp", "timestamp"}, &out); err != nil {
+		t.Fatalf("patkp timestamp failed: %v", err)
+	}
+	raw := out.String()
+	if !strings.HasSuffix(raw, "\n") {
+		t.Fatalf("patkp timestamp missing trailing newline: %q", raw)
+	}
+	trimmed := strings.TrimSuffix(raw, "\n")
+	if !regexp.MustCompile(`^[1-9][0-9]{11,}$`).MatchString(trimmed) {
+		t.Fatalf("patkp timestamp output %q is not a positive Unix ms integer", trimmed)
+	}
+
+	for _, helpArgs := range [][]string{
+		{"patkp", "timestamp", "-h"},
+		{"patkp", "timestamp", "--help"},
+		{"patkp", "help", "timestamp"},
+	} {
+		out.Reset()
+		if err := runWithOutput(helpArgs, &out); err != nil {
+			t.Fatalf("%v failed: %v", helpArgs, err)
+		}
+		if !strings.Contains(out.String(), "patkp timestamp") {
+			t.Fatalf("%v help missing command name: %q", helpArgs, out.String())
+		}
+	}
+
+	for _, badArgs := range [][]string{
+		{"patkp", "timestamp", "--bogus"},
+		{"patkp", "timestamp", "extra"},
+	} {
+		out.Reset()
+		err := runWithOutput(badArgs, &out)
+		var code exitStatus
+		if !errors.As(err, &code) || code != 2 {
+			t.Fatalf("%v = %v, want exitStatus(2)", badArgs, err)
 		}
 	}
 }

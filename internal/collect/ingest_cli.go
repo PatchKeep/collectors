@@ -81,6 +81,7 @@ type pruneBody struct {
 }
 
 type repoPatkpConfig struct {
+	Schema          string   `json:"$schema,omitempty"`
 	PrivatePatterns []string `json:"private_patterns,omitempty"`
 	Env             string   `json:"env,omitempty"`
 	Exposure        string   `json:"exposure,omitempty"`
@@ -329,6 +330,114 @@ func parseDeployTS(raw string) (int64, error) {
 	return 0, errors.New("--deploy-ts must be a positive Unix millisecond integer or RFC3339 timestamp")
 }
 
+func lineColAtOffset(data []byte, offset int64) (int, int) {
+	if offset < 0 {
+		offset = 0
+	}
+	if offset > int64(len(data)) {
+		offset = int64(len(data))
+	}
+	line, col := 1, 1
+	for i := int64(0); i < offset; i++ {
+		if data[i] == '\n' {
+			line++
+			col = 1
+		} else {
+			col++
+		}
+	}
+	return line, col
+}
+
+func sanitizeJSONFieldName(raw string) string {
+	s := strings.TrimSpace(raw)
+	if unq, err := strconv.Unquote(s); err == nil {
+		s = unq
+	} else {
+		s = strings.Trim(s, `"`)
+	}
+	var b strings.Builder
+	count := 0
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f {
+			continue
+		}
+		if count >= 64 {
+			break
+		}
+		b.WriteRune(r)
+		count++
+	}
+	if b.Len() == 0 {
+		return "<unknown>"
+	}
+	return b.String()
+}
+
+func safeJSONValueKind(raw string) string {
+	low := strings.ToLower(strings.TrimSpace(raw))
+	switch {
+	case low == "string", low == "number", low == "array", low == "object", low == "bool", low == "null":
+		return low
+	case strings.HasPrefix(low, "number"):
+		return "number"
+	default:
+		return "unexpected value"
+	}
+}
+
+func decodeRepoPatkpConfig(data []byte) (repoPatkpConfig, error) {
+	var cfg repoPatkpConfig
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 {
+		return cfg, errors.New(".patkp.json: invalid JSON syntax (empty file)")
+	}
+	if bytes.Equal(trimmed, []byte("null")) {
+		return cfg, errors.New(".patkp.json: expected JSON object (got null)")
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&cfg); err != nil {
+		if rawField, ok := strings.CutPrefix(err.Error(), "json: unknown field "); ok {
+			return cfg, fmt.Errorf(".patkp.json: unknown property %q (allowed: private_patterns, env, exposure, $schema)", sanitizeJSONFieldName(rawField))
+		}
+		var typeErr *json.UnmarshalTypeError
+		if errors.As(err, &typeErr) {
+			got := safeJSONValueKind(typeErr.Value)
+			switch typeErr.Field {
+			case "":
+				return cfg, fmt.Errorf(".patkp.json: expected JSON object (got %s)", got)
+			case "$schema":
+				return cfg, fmt.Errorf(".patkp.json: invalid type for %q (got %s, expected string)", "$schema", got)
+			case "private_patterns":
+				return cfg, fmt.Errorf(".patkp.json: invalid type for %q (got %s, expected array of strings)", "private_patterns", got)
+			case "env":
+				return cfg, fmt.Errorf(".patkp.json: invalid type for %q (got %s, expected string)", "env", got)
+			case "exposure":
+				return cfg, fmt.Errorf(".patkp.json: invalid type for %q (got %s, expected string)", "exposure", got)
+			default:
+				return cfg, fmt.Errorf(".patkp.json: invalid type for %q (got %s)", sanitizeJSONFieldName(typeErr.Field), got)
+			}
+		}
+		var synErr *json.SyntaxError
+		if errors.As(err, &synErr) {
+			line, col := lineColAtOffset(data, synErr.Offset)
+			return cfg, fmt.Errorf(".patkp.json: invalid JSON syntax (line %d, column %d)", line, col)
+		}
+		if errors.Is(err, io.EOF) {
+			return cfg, errors.New(".patkp.json: invalid JSON syntax (empty file)")
+		}
+		if errors.Is(err, io.ErrUnexpectedEOF) {
+			return cfg, errors.New(".patkp.json: invalid JSON syntax (unexpected end of file)")
+		}
+		return cfg, errors.New(".patkp.json: invalid JSON syntax")
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return cfg, errors.New(".patkp.json: invalid JSON syntax (unexpected trailing data after JSON object)")
+	}
+	return cfg, nil
+}
+
 func loadRepoPatkpConfig(repoDir string) (repoPatkpConfig, error) {
 	if strings.TrimSpace(repoDir) == "" {
 		return repoPatkpConfig{}, nil
@@ -363,9 +472,9 @@ func loadRepoPatkpConfig(repoDir string) (repoPatkpConfig, error) {
 	if err != nil {
 		return repoPatkpConfig{}, errors.New("could not read .patkp.json")
 	}
-	var cfg repoPatkpConfig
-	if err := strictJSON(data, &cfg); err != nil {
-		return repoPatkpConfig{}, errors.New(".patkp.json is malformed")
+	cfg, err := decodeRepoPatkpConfig(data)
+	if err != nil {
+		return repoPatkpConfig{}, err
 	}
 	var normPats []string
 	for _, p := range cfg.PrivatePatterns {
@@ -689,18 +798,212 @@ func checkGoPrivateForIngest(ctx context.Context, repoDir string, privatePattern
 		return nil
 	}
 	if ciMode {
-		return fmt.Errorf("%d GOPRIVATE pattern(s) are missing from --private / .patkp.json; run locally without --ci to inspect", len(missing))
+		return &taggedError{
+			msg: fmt.Sprintf("%d GOPRIVATE pattern(s) are missing from --private / .patkp.json; run locally without --ci to inspect", len(missing)),
+			tag: errPrivacyPolicy,
+		}
 	}
-	return fmt.Errorf("go env names private modules not covered by --private / .patkp.json: %s", strings.Join(missing, ", "))
+	return &taggedError{
+		msg: fmt.Sprintf("go env names private modules not covered by --private / .patkp.json: %s", strings.Join(missing, ", ")),
+		tag: errPrivacyPolicy,
+	}
+}
+
+type repoProjectOptions struct {
+	MaxDepth  int
+	Manifests []string
+	Excludes  []string
+}
+
+func normalizeManifestRelPath(raw string) (string, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", errors.New("--manifest requires a non-empty path relative to --repo")
+	}
+	if hasASCIIControlChars(s) {
+		return "", errors.New("--manifest path contains control characters")
+	}
+	if filepath.IsAbs(s) || strings.HasPrefix(s, "/") || strings.HasPrefix(s, `\`) {
+		return "", errors.New("--manifest path must be relative to --repo")
+	}
+	slashed := strings.ReplaceAll(s, `\`, "/")
+	for _, seg := range strings.Split(slashed, "/") {
+		if seg == ".." {
+			return "", errors.New("--manifest path must stay inside --repo (no '..' traversal)")
+		}
+	}
+	clean := filepath.ToSlash(filepath.Clean(slashed))
+	if clean == "." || clean == "" || clean == ".." || strings.HasPrefix(clean, "../") {
+		return "", errors.New("--manifest path must name a file inside --repo")
+	}
+	return clean, nil
+}
+
+func resolveExplicitManifests(absRoot string, manifests []string, ciMode bool) (discoveredRepo, error) {
+	res := discoveredRepo{Root: absRoot}
+	scannableSeen := map[string]int{}
+	for _, raw := range manifests {
+		rel, err := normalizeManifestRelPath(raw)
+		if err != nil {
+			return discoveredRepo{}, &lockfileScanError{category: err.Error(), detail: &taggedError{msg: err.Error(), tag: errInvalidArgs}}
+		}
+		absFile := filepath.Join(absRoot, filepath.FromSlash(rel))
+		if _, lerr := os.Lstat(absFile); lerr != nil {
+			msg := "--manifest path not found inside --repo; nothing sent"
+			if !ciMode {
+				msg = fmt.Sprintf("--manifest ./%s not found inside --repo; nothing sent", rel)
+			}
+			tag := errInvalidArgs
+			if !os.IsNotExist(lerr) {
+				tag = errIncompleteDiscovery
+			}
+			return discoveredRepo{}, &lockfileScanError{category: msg, detail: &taggedError{msg: msg, tag: tag}}
+		}
+		if cerr := checkPathWithinOrEqualRoot(absRoot, absFile); cerr != nil {
+			if errors.Is(cerr, errRepoEscape) {
+				msg := "--manifest symlink escapes repository root; nothing sent"
+				return discoveredRepo{}, &lockfileScanError{category: msg, detail: &taggedError{msg: msg, tag: errInvalidArgs}}
+			}
+			msg := "--manifest path unreadable; nothing sent"
+			if !ciMode {
+				msg = fmt.Sprintf("--manifest ./%s is unreadable; nothing sent", rel)
+			}
+			return discoveredRepo{}, &lockfileScanError{category: msg, detail: &taggedError{msg: msg, tag: errIncompleteDiscovery}}
+		}
+		info, serr := os.Stat(absFile)
+		if serr != nil {
+			msg := "--manifest path unreadable; nothing sent"
+			if !ciMode {
+				msg = fmt.Sprintf("--manifest ./%s is unreadable; nothing sent", rel)
+			}
+			return discoveredRepo{}, &lockfileScanError{category: msg, detail: &taggedError{msg: msg, tag: errIncompleteDiscovery}}
+		}
+		var t *discoveredTarget
+		if info.IsDir() {
+			if rel == ".github/workflows" || strings.HasSuffix(rel, "/.github/workflows") {
+				wfRelDir := "."
+				if strings.HasSuffix(rel, "/.github/workflows") {
+					wfRelDir = strings.TrimSuffix(rel, "/.github/workflows")
+				}
+				t = &discoveredTarget{Stack: "githubactions", Path: absFile, RelDir: wfRelDir, Manifest: ".github/workflows", Scannable: true}
+			} else {
+				msg := "--manifest path must be a regular manifest file, not a directory; nothing sent"
+				if !ciMode {
+					msg = fmt.Sprintf("--manifest ./%s is a directory (expected a manifest file); nothing sent", rel)
+				}
+				return discoveredRepo{}, &lockfileScanError{category: msg, detail: &taggedError{msg: msg, tag: errInvalidArgs}}
+			}
+		} else {
+			if !info.Mode().IsRegular() {
+				msg := "--manifest path must be a regular file; nothing sent"
+				return discoveredRepo{}, &lockfileScanError{category: msg, detail: &taggedError{msg: msg, tag: errInvalidArgs}}
+			}
+			t = classifyManifestCandidate(absRoot, rel)
+			if t == nil && strings.HasSuffix(strings.ToLower(filepath.Base(rel)), ".json") && isSBOMJSONFile(absFile) {
+				t = &discoveredTarget{
+					Stack:     "sbom",
+					Path:      absFile,
+					RelDir:    filepath.ToSlash(filepath.Dir(rel)),
+					Manifest:  filepath.Base(rel),
+					Scannable: true,
+				}
+			}
+		}
+		if t == nil {
+			msg := "--manifest target is not a supported manifest, lockfile, or SBOM; nothing sent"
+			if !ciMode {
+				msg = fmt.Sprintf("--manifest ./%s is not a supported manifest, lockfile, or SBOM; nothing sent", rel)
+			}
+			return discoveredRepo{}, &lockfileScanError{category: msg, detail: &taggedError{msg: msg, tag: errInvalidArgs}}
+		}
+		if !t.Scannable {
+			msg := "--manifest target is not directly scannable; nothing sent"
+			if t.Note != "" {
+				msg = fmt.Sprintf("--manifest target is not directly scannable: %s — nothing sent", t.Note)
+			}
+			return discoveredRepo{}, &lockfileScanError{category: msg, detail: &taggedError{msg: msg, tag: errInvalidArgs}}
+		}
+		key := t.RelDir + "|" + t.Stack
+		if t.Stack == "sbom" {
+			key += "|" + t.Manifest
+		}
+		if idx, exists := scannableSeen[key]; exists {
+			if t.Manifest == "go.work" || t.Manifest == "package-lock.json" || t.Manifest == "uv.lock" {
+				res.Scannable[idx] = *t
+			}
+			continue
+		}
+		scannableSeen[key] = len(res.Scannable)
+		res.Scannable = append(res.Scannable, *t)
+	}
+	sortDiscovered(res.Scannable)
+	return res, nil
+}
+
+func formatIncompleteDiscoveryError(disc discoveredRepo, ciMode bool) error {
+	var causes []string
+	if disc.DepthLimitHit {
+		causes = append(causes, fmt.Sprintf("depth limit (%d)", disc.MaxDepth))
+	}
+	if disc.EntryLimitHit {
+		causes = append(causes, fmt.Sprintf("entry limit (%d)", disc.EntryLimit))
+	}
+	if disc.UnreadableDir {
+		causes = append(causes, "unreadable directory")
+	} else if disc.WalkErrors > 0 {
+		causes = append(causes, "unreadable manifest")
+	}
+	if len(causes) == 0 {
+		causes = append(causes, "truncated traversal")
+	}
+
+	modeInfo := "mode: filesystem"
+	if disc.UsedGit {
+		modeInfo = "mode: git"
+	} else if disc.GitReason != "" {
+		modeInfo = fmt.Sprintf("mode: filesystem; git: %s", disc.GitReason)
+	}
+
+	atPart := ""
+	if !ciMode && disc.OffendingPath != "" {
+		atPart = fmt.Sprintf(" at ./%s", disc.OffendingPath)
+	}
+
+	var hint string
+	switch {
+	case disc.DepthLimitHit:
+		hint = "pass --max-depth <N>, --exclude <glob>, or --manifest <path>"
+	case disc.EntryLimitHit:
+		hint = "pass --exclude <glob> or --manifest <path>"
+	default:
+		hint = "fix permissions/missing files, or pass --exclude <glob> or --manifest <path>"
+	}
+
+	msg := fmt.Sprintf(
+		"repository discovery incomplete: %s%s (%s; manifests found: %d); %s — nothing sent",
+		strings.Join(causes, ", "),
+		atPart,
+		modeInfo,
+		len(disc.Scannable),
+		hint,
+	)
+	return &lockfileScanError{
+		category: msg,
+		detail:   &taggedError{msg: msg, tag: errIncompleteDiscovery},
+	}
 }
 
 // projectRepoDir discovers and projects every scannable manifest under repoDir
 // using pure-Go offline parsers (zero external commands or shells).
 func projectRepoDir(ctx context.Context, repoDir string, privatePatterns []string, ciMode bool) (Projection, error) {
-	return projectRepoDirChecked(ctx, repoDir, privatePatterns, ciMode, false)
+	return projectRepoDirWithOptions(ctx, repoDir, privatePatterns, ciMode, false, repoProjectOptions{})
 }
 
 func projectRepoDirChecked(ctx context.Context, repoDir string, privatePatterns []string, ciMode, rejectEmptySBOM bool) (Projection, error) {
+	return projectRepoDirWithOptions(ctx, repoDir, privatePatterns, ciMode, rejectEmptySBOM, repoProjectOptions{})
+}
+
+func projectRepoDirWithOptions(ctx context.Context, repoDir string, privatePatterns []string, ciMode, rejectEmptySBOM bool, opts repoProjectOptions) (Projection, error) {
 	info, err := os.Stat(repoDir)
 	if err != nil || !info.IsDir() {
 		return Projection{}, errors.New("--repo path is unreadable or not a directory")
@@ -709,16 +1012,25 @@ func projectRepoDirChecked(ctx context.Context, repoDir string, privatePatterns 
 	if err != nil {
 		return Projection{}, errors.New("--repo path is unreadable")
 	}
-	disc, ok := discoverManifestsContext(ctx, absRoot)
-	if !ok {
-		return Projection{}, errors.New("repository discovery cancelled")
-	}
-	// Refuse truncated or error-ridden non-Git walks so a partial
-	// repository snapshot never overwrites a previously complete inventory.
-	if disc.Truncated || disc.WalkErrors > 0 {
-		return Projection{}, &lockfileScanError{
-			category: "repository discovery was incomplete (entry limit, depth limit, or unreadable directory); use a Git worktree or narrower --repo path — nothing sent",
-			detail:   errors.New("repository discovery was incomplete (entry limit, depth limit, or unreadable directory); use a Git worktree or narrower --repo path — nothing sent"),
+	var disc discoveredRepo
+	if len(opts.Manifests) > 0 {
+		disc, err = resolveExplicitManifests(absRoot, opts.Manifests, ciMode)
+		if err != nil {
+			return Projection{}, err
+		}
+	} else {
+		var ok bool
+		disc, ok = discoverManifestsWithOptions(ctx, absRoot, discoverOptions{
+			MaxDepth: opts.MaxDepth,
+			Excludes: opts.Excludes,
+		})
+		if !ok {
+			return Projection{}, errors.New("repository discovery cancelled")
+		}
+		// Refuse truncated or error-ridden walks so a partial
+		// repository snapshot never overwrites a previously complete inventory.
+		if disc.Truncated || disc.WalkErrors > 0 {
+			return Projection{}, formatIncompleteDiscoveryError(disc, ciMode)
 		}
 	}
 	if len(disc.Scannable) == 0 {
@@ -855,6 +1167,54 @@ func projectionHasGolang(p Projection) bool {
 	return false
 }
 
+func projectBinaryFile(ctx context.Context, binaryPath, repoDir string, privatePatterns []string, ciMode bool) (Projection, error) {
+	cleanPath := strings.TrimSpace(binaryPath)
+	fi, err := os.Stat(cleanPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return Projection{}, &containerScanError{
+				category: "--binary file not found; nothing sent",
+				detail:   errors.New("--binary file not found"),
+			}
+		}
+		return Projection{}, &containerScanError{
+			category: "--binary file unreadable; nothing sent",
+			detail:   errors.New("--binary file unreadable"),
+		}
+	}
+	if !fi.Mode().IsRegular() {
+		return Projection{}, &containerScanError{
+			category: "--binary path is not a regular file; nothing sent",
+			detail:   errors.New("--binary path is not a regular file"),
+		}
+	}
+	var localSubj map[string]bool
+	if strings.TrimSpace(repoDir) != "" {
+		var lerr error
+		localSubj, lerr = detectLocalWorkspaceSubjectsChecked(repoDir)
+		if lerr != nil {
+			return Projection{}, lerr
+		}
+	}
+	p, err := ProjectBinary(cleanPath, Rules{Private: privatePatterns, LocalSubjects: localSubj})
+	if err != nil {
+		return Projection{}, &containerScanError{
+			category: "--binary file unreadable or contains no Go buildinfo; nothing sent",
+			detail:   err,
+		}
+	}
+	subjDir := strings.TrimSpace(repoDir)
+	if subjDir == "" {
+		subjDir = filepath.Dir(cleanPath)
+	}
+	if projectionHasGolang(p) {
+		if gerr := checkGoPrivateForIngest(ctx, subjDir, privatePatterns, ciMode); gerr != nil {
+			return Projection{}, gerr
+		}
+	}
+	return p, nil
+}
+
 func projectSBOMFile(ctx context.Context, sbomPath, repoDir string, privatePatterns []string, ciMode bool) (Projection, error) {
 	raw, err := readBoundedFile(sbomPath)
 	if err != nil {
@@ -972,6 +1332,11 @@ func sleepWithContext(ctx context.Context, d time.Duration) bool {
 }
 
 func postIngestRun(ctx context.Context, client *http.Client, origin, apiKey string, bodies [][]byte, ciMode bool) error {
+	_, err := postIngestRunWithStatus(ctx, client, origin, apiKey, bodies, ciMode)
+	return err
+}
+
+func postIngestRunWithStatus(ctx context.Context, client *http.Client, origin, apiKey string, bodies [][]byte, ciMode bool) (string, error) {
 	if ciMode && ingestCIDeadline > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, ingestCIDeadline)
@@ -982,7 +1347,7 @@ func postIngestRun(ctx context.Context, client *http.Client, origin, apiKey stri
 	var lastErr error
 	for attempt := 0; attempt < maxAttempts; attempt++ {
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return "", ctx.Err()
 		}
 		if attempt > 0 {
 			wait := ingestRetrySleeps[attempt-1]
@@ -991,22 +1356,22 @@ func postIngestRun(ctx context.Context, client *http.Client, origin, apiKey stri
 				wait = se.retryAfter
 			}
 			if !sleepWithContext(ctx, wait) {
-				return ctx.Err()
+				return "", ctx.Err()
 			}
 		}
-		err := sendIngestOnce(ctx, client, target, apiKey, bodies, ciMode)
+		ingestStatus, err := sendIngestOnce(ctx, client, target, apiKey, bodies, ciMode)
 		if err == nil {
-			return nil
+			return ingestStatus, nil
 		}
 		lastErr = err
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return "", ctx.Err()
 		}
 		if !isRetryableIngestErr(err) {
-			return err
+			return "", err
 		}
 	}
-	return lastErr
+	return "", lastErr
 }
 
 func isRetryableIngestErr(err error) bool {
@@ -1034,7 +1399,7 @@ func isRetryableIngestErr(err error) bool {
 	return false
 }
 
-func sendIngestOnce(ctx context.Context, client *http.Client, target, apiKey string, bodies [][]byte, ciMode bool) error {
+func sendIngestOnce(ctx context.Context, client *http.Client, target, apiKey string, bodies [][]byte, ciMode bool) (string, error) {
 	for i, b := range bodies {
 		// Scope the per-request CI timeout to each individual HTTP chunk
 		// request (not the entire chunk loop) while keeping the overall 15s deadline.
@@ -1048,7 +1413,7 @@ func sendIngestOnce(ctx context.Context, client *http.Client, target, apiKey str
 			if reqCancel != nil {
 				reqCancel()
 			}
-			return errConfig
+			return "", errConfig
 		}
 		req.Header.Set("Authorization", "Bearer "+apiKey)
 		req.Header.Set("Content-Type", "application/json")
@@ -1065,34 +1430,35 @@ func sendIngestOnce(ctx context.Context, client *http.Client, target, apiKey str
 				reqCancel()
 			}
 			if ctx.Err() != nil {
-				return ctx.Err()
+				return "", ctx.Err()
 			}
 			if reqErr != nil {
-				return reqErr
+				return "", reqErr
 			}
-			return classifySendError(err)
+			return "", classifySendError(err)
 		}
 		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		ingestStatus := sanitizeIngestStatusHeader(resp.Header.Get("X-PK-Ingest-Status"))
 		resp.Body.Close()
 		if reqCancel != nil {
 			reqCancel()
 		}
 		switch {
 		case resp.StatusCode == http.StatusNoContent:
-			return nil
+			return ingestStatus, nil
 		case resp.StatusCode == http.StatusAccepted && i < len(bodies)-1:
 			continue
 		case resp.StatusCode == http.StatusAccepted:
-			return errHeld
+			return ingestStatus, errHeld
 		default:
-			return &ingestStatusError{
+			return "", &ingestStatusError{
 				httpCode:   resp.StatusCode,
 				status:     parseInboundStatus(respBody),
 				retryAfter: parseRetryAfterHeader(resp.Header.Get("Retry-After")),
 			}
 		}
 	}
-	return errHeld
+	return "", errHeld
 }
 
 func postIngestPrune(ctx context.Context, client *http.Client, origin, apiKey string, pb pruneBody, ciMode bool) error {
@@ -1248,7 +1614,7 @@ func describeIngestError(err error, mode ingestErrorMode) string {
 		case "deploy_managed_retired":
 			return "deploy-managed workload was auto-retired (409 deploy_managed_retired): restore in PatchKeep Console (Removed sources -> Restore) or redeploy with a project-scoped targeted sync"
 		case "scope_mismatch":
-			return "coverage scope would drop previously monitored OS or application packages (409 scope_mismatch): pass both --image and --repo/--sbom for combined sources"
+			return "coverage scope would drop previously monitored OS or application packages (409 scope_mismatch): pass both --image and --repo/--sbom/--binary for combined sources"
 		case "targeted_in_progress":
 			return "a targeted deploy upload is currently in progress for this workload (409 targeted_in_progress): target left incomplete and pruning suppressed until it finishes"
 		case "historical_retired":
@@ -1308,6 +1674,16 @@ func renderIngestReview(out io.Writer, label string, hdr ingestBody, p Projectio
 		fmt.Fprintf(out, "  placement:      %s\n", string(b))
 	}
 	fmt.Fprintf(out, "  packages:       %d to send, %d omitted (%d request(s))\n", len(p.Rows), p.Omitted, len(bodies))
+	for _, r := range p.Rows {
+		if r.Ecosystem == "golang" && r.Name == "stdlib" && r.Version == "" {
+			if r.Declared != "" {
+				fmt.Fprintf(out, "  note:           go.mod declares minimum Go %s (not observed runtime); pass --binary <path> for exact Go stdlib & linked modules\n", r.Declared)
+			} else {
+				fmt.Fprintf(out, "  note:           Go stdlib version unknown from go.mod; pass --binary <path> for exact runtime version\n")
+			}
+			break
+		}
+	}
 	if held := heldPackagesForPolicy(p); len(held) > 0 {
 		fmt.Fprintf(out, "  held locally (%d):\n", len(held))
 		for _, h := range held {
@@ -1346,7 +1722,10 @@ func checkHeldPolicy(p Projection, keepLocalHeld, strictHeld, ciMode bool, alrea
 		advice = "pass --keep-local-held to keep held packages local and continue"
 	}
 	if ciMode {
-		return fmt.Errorf("%d private or unrecognized package(s) held locally; %s (%s)", len(held), advice, scopeNote)
+		return &taggedError{
+			msg: fmt.Sprintf("%d private or unrecognized package(s) held locally; %s (%s)", len(held), advice, scopeNote),
+			tag: errPrivacyPolicy,
+		}
 	}
 	var names []string
 	for i, h := range held {
@@ -1356,7 +1735,10 @@ func checkHeldPolicy(p Projection, keepLocalHeld, strictHeld, ciMode bool, alrea
 		}
 		names = append(names, h.Identity())
 	}
-	return fmt.Errorf("%d private or unrecognized package(s) held locally (%s); %s (%s)", len(held), strings.Join(names, ", "), advice, scopeNote)
+	return &taggedError{
+		msg: fmt.Sprintf("%d private or unrecognized package(s) held locally (%s); %s (%s)", len(held), strings.Join(names, ", "), advice, scopeNote),
+		tag: errPrivacyPolicy,
+	}
 }
 
 // K8sMain implements `patkp k8s sync ...`.
@@ -1383,7 +1765,8 @@ func writeK8sHelp(w io.Writer) {
 Usage:
   patkp k8s sync --all-namespaces [--prune-missing] [--ci]
   patkp k8s sync --namespace NS [--prune-missing] [--ci]
-  patkp k8s sync --namespace NS --workload KIND/NAME [--container NAME] [--repo DIR] [--sbom FILE] [--deploy-ts MS|RFC3339] [--ci]
+  patkp k8s sync --namespace NS --workload KIND/NAME [--container NAME] [--repo DIR] [--sbom FILE] [--binary FILE] [--deploy-ts MS|RFC3339] [--ci]
+  patkp k8s sync --manifest patchkeep.yaml [--concurrency N] [--deploy-ts MS|RFC3339] [--ci]
 
 Environment:
   PATKP_API_KEY         Project or source API key (pk_ing_...); fallback: PATCHKEEP_API_KEY
@@ -1405,7 +1788,12 @@ Flags:
   --platform OS/ARCH            Filter or specify target platform (e.g. linux/amd64)
   --cluster-id ID               Stable cluster identifier (defaults to kube-system namespace UID)
   --repo DIR                    Combine application lockfiles from a local repository (--workload only)
+  --max-depth N                 Maximum directory depth for non-Git --repo walk (default 16)
+  --manifest PATH               Batch K8s sync manifest YAML/JSON (standalone) or explicit --repo manifest path (repeatable with --repo)
+  --concurrency N               Bounded parallel workers for batch --manifest sync (1-16, default 4)
+  --exclude GLOB                Path glob relative to --repo to skip during discovery (repeatable)
   --sbom FILE                   Combine a CycloneDX or SPDX SBOM file (--workload only)
+  --binary FILE                 Combine a compiled Go binary for exact stdlib and linked modules (--workload only)
   --deploy-ts MS|RFC3339        Deploy-start timestamp in Unix ms or RFC3339 (--workload only, or with --allow-fleet-deploy-ts)
   --allow-fleet-deploy-ts       Explicitly allow --deploy-ts on a serialized whole-cluster/namespace fleet sync
   --prune-missing               Prune workloads missing from a complete fleet sync (24h server grace)
@@ -1420,9 +1808,12 @@ Flags:
   --review                      Preview locally without sending (refused with --ci)
   --full                        With --review, print outgoing JSON payloads byte-for-byte
   --ci                          CI mode: counts-only logs and bounded retries
+  --output FORMAT               Output format: text or json (default text)
+  --receipt FILE                Atomically write a machine-readable JSON receipt (mode 0600)
+  --run-id UUID                 Explicit run UUID for idempotent retries
   --url ORIGIN                  Inbound HTTPS origin (default https://inbound.patkp.com)
   --ca FILE                     Optional PEM CA bundle for Inbound
-`)
+` + exitCodesHelpText)
 }
 
 func validK8sPlatformFlag(raw string) bool {
@@ -1515,7 +1906,11 @@ func runK8sSync(ctx context.Context, args []string, out, errOut io.Writer, env E
 		platform              string
 		clusterID             string
 		repoDir               string
+		maxDepth              int
+		manifestFlags         list
+		excludeFlags          list
 		sbomFile              string
+		binaryFile            string
 		deployTSRaw           string
 		allowFleetDeployTS    bool
 		pruneMissing          bool
@@ -1530,6 +1925,10 @@ func runK8sSync(ctx context.Context, args []string, out, errOut io.Writer, env E
 		review                bool
 		full                  bool
 		ciMode                bool
+		outputRaw             string
+		receiptPath           string
+		runIDRaw              string
+		concurrency           int
 		originURL             string
 		caFile                string
 	)
@@ -1548,7 +1947,11 @@ func runK8sSync(ctx context.Context, args []string, out, errOut io.Writer, env E
 	fs.StringVar(&platform, "platform", "", "")
 	fs.StringVar(&clusterID, "cluster-id", "", "")
 	fs.StringVar(&repoDir, "repo", "", "")
+	fs.IntVar(&maxDepth, "max-depth", 0, "")
+	fs.Var(&manifestFlags, "manifest", "")
+	fs.Var(&excludeFlags, "exclude", "")
 	fs.StringVar(&sbomFile, "sbom", "", "")
+	fs.StringVar(&binaryFile, "binary", "", "")
 	fs.StringVar(&deployTSRaw, "deploy-ts", "", "")
 	fs.BoolVar(&allowFleetDeployTS, "allow-fleet-deploy-ts", false, "")
 	fs.BoolVar(&pruneMissing, "prune-missing", false, "")
@@ -1563,41 +1966,79 @@ func runK8sSync(ctx context.Context, args []string, out, errOut io.Writer, env E
 	fs.BoolVar(&review, "review", false, "")
 	fs.BoolVar(&full, "full", false, "")
 	fs.BoolVar(&ciMode, "ci", false, "")
+	fs.StringVar(&outputRaw, "output", "text", "")
+	fs.StringVar(&receiptPath, "receipt", "", "")
+	fs.StringVar(&runIDRaw, "run-id", "", "")
+	fs.IntVar(&concurrency, "concurrency", defaultBatchConcurrency, "")
 	fs.StringVar(&originURL, "url", defaultIngestOrigin, "")
 	fs.StringVar(&caFile, "ca", "", "")
 
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			writeK8sHelp(out)
-			return 0
+			return ExitSuccess
 		}
 		if strings.Contains(err.Error(), "api-key") {
 			fmt.Fprintln(errOut, "k8s sync: API keys are never accepted as CLI flags; set PATKP_API_KEY in the environment")
-			return 2
+			return ExitInvalidArgs
 		}
 		fmt.Fprintf(errOut, "k8s sync: %v\n", usageError(errors.New("invalid flags; run 'patkp k8s --help'"), err, args))
-		return 2
+		return ExitInvalidArgs
+	}
+	outputFmt, err := validateOutputFormat(outputRaw)
+	if err != nil {
+		fmt.Fprintf(errOut, "k8s sync: %v\n", err)
+		return ExitInvalidArgs
+	}
+	failK8s := func(code int, errCode, userMsg, receiptMsg string, retryable bool) int {
+		if userMsg != "" {
+			fmt.Fprintf(errOut, "k8s sync: %s\n", userMsg)
+		}
+		if receiptMsg == "" {
+			receiptMsg = userMsg
+		}
+		return emitReceipt(out, errOut, outputFmt, receiptPath, Receipt{
+			Schema:       ReceiptSchemaVersion,
+			Command:      "k8s sync",
+			Status:       "error",
+			Retryable:    retryable,
+			ExitCode:     code,
+			ErrorCode:    errCode,
+			ErrorMessage: receiptMsg,
+		})
+	}
+	explicitRunID, err := validateRunID(runIDRaw)
+	if err != nil {
+		return failK8s(ExitInvalidArgs, "invalid_args", err.Error(), err.Error(), false)
 	}
 	if fs.NArg() > 0 {
-		fmt.Fprintln(errOut, "k8s sync: unexpected positional arguments; run 'patkp k8s --help'")
-		return 2
+		return failK8s(ExitInvalidArgs, "invalid_args", "unexpected positional arguments; run 'patkp k8s --help'", "", false)
 	}
 	// Refuse --review --ci immediately before touching cluster or emitting names.
 	if review && ciMode {
-		fmt.Fprintln(errOut, "k8s sync: --review cannot be combined with --ci (run --review locally to inspect outgoing payloads)")
-		return 2
+		return failK8s(ExitInvalidArgs, "invalid_args", "--review cannot be combined with --ci (run --review locally to inspect outgoing payloads)", "", false)
 	}
 	if full && !review {
-		fmt.Fprintln(errOut, "k8s sync: --full requires --review")
-		return 2
+		return failK8s(ExitInvalidArgs, "invalid_args", "--full requires --review", "", false)
 	}
 	if resolveTemplateTags && noResolveTemplateTags {
-		fmt.Fprintln(errOut, "k8s sync: --resolve-template-tags and --no-resolve-template-tags are mutually exclusive")
-		return 2
+		return failK8s(ExitInvalidArgs, "invalid_args", "--resolve-template-tags and --no-resolve-template-tags are mutually exclusive", "", false)
 	}
-	if includeSuspended && !includeCronJobs {
-		fmt.Fprintln(errOut, "k8s sync: --include-suspended requires --include-cronjobs")
-		return 2
+	maxDepthSet := false
+	concurrencySet := false
+	fs.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "max-depth":
+			maxDepthSet = true
+		case "concurrency":
+			concurrencySet = true
+		}
+	})
+	if maxDepthSet && maxDepth <= 0 {
+		return failK8s(ExitInvalidArgs, "invalid_args", "--max-depth must be a positive integer", "", false)
+	}
+	if concurrencySet && (concurrency < 1 || concurrency > maxBatchConcurrency) {
+		return failK8s(ExitInvalidArgs, "invalid_args", fmt.Sprintf("--concurrency must be between 1 and %d", maxBatchConcurrency), "", false)
 	}
 	if ciMode && !strictHeld {
 		keepLocalHeld = true
@@ -1605,72 +2046,140 @@ func runK8sSync(ctx context.Context, args []string, out, errOut io.Writer, env E
 
 	// Container matching is literal. Reject blank names and malformed --platform before cluster discovery.
 	if containerName != "" && strings.TrimSpace(containerName) == "" {
-		fmt.Fprintln(errOut, "k8s sync: --container requires a nonblank name")
-		return 2
+		return failK8s(ExitInvalidArgs, "invalid_args", "--container requires a nonblank name", "", false)
 	}
 	if strings.TrimSpace(platform) != "" && !validK8sPlatformFlag(platform) {
-		fmt.Fprintln(errOut, "k8s sync: invalid --platform (expected os/arch, e.g. linux/amd64)")
-		return 2
+		return failK8s(ExitInvalidArgs, "invalid_args", "invalid --platform (expected os/arch, e.g. linux/amd64)", "", false)
 	}
 	targeted := strings.TrimSpace(workload) != ""
+	batchManifestMode := len(manifestFlags) > 0 && strings.TrimSpace(repoDir) == ""
+	if batchManifestMode {
+		if len(manifestFlags) > 1 {
+			return failK8s(ExitInvalidArgs, "invalid_args", "batch --manifest accepts a single manifest file", "", false)
+		}
+		if targeted || allNamespaces || strings.TrimSpace(namespace) != "" || containerName != "" ||
+			strings.TrimSpace(sbomFile) != "" || strings.TrimSpace(binaryFile) != "" ||
+			pruneMissing || allowEmptyPrune || maxDepthSet || len(excludeFlags) > 0 ||
+			includeCronJobs || includeScaledZero || includeSuspended {
+			return failK8s(ExitInvalidArgs, "invalid_args", "--manifest cannot be combined with --workload, --all-namespaces, --namespace, --container, --sbom, --binary, --prune-missing, or fleet include flags", "", false)
+		}
+		explicitSeq, err := parseDeployTS(deployTSRaw)
+		if err != nil {
+			return failK8s(ExitInvalidArgs, "invalid_args", err.Error(), err.Error(), false)
+		}
+		origin, err := validateIngestOrigin(originURL)
+		if err != nil {
+			return failK8s(ExitInvalidArgs, "invalid_args", err.Error(), err.Error(), false)
+		}
+		var apiKey string
+		var client *http.Client
+		if !review {
+			apiKey, err = readIngestAPIKey(env)
+			if err != nil {
+				return failK8s(ExitInvalidArgs, "invalid_args", err.Error(), err.Error(), false)
+			}
+			client, err = newIngestClient(caFile)
+			if err != nil {
+				return failK8s(ExitInvalidArgs, "invalid_args", err.Error(), err.Error(), false)
+			}
+		}
+		var privatePatterns []string
+		for _, p := range privateFlags {
+			clean, ok := normalizePrivatePattern(p)
+			if !ok {
+				return failK8s(ExitInvalidArgs, "invalid_args", "invalid --private pattern", "", false)
+			}
+			privatePatterns = append(privatePatterns, clean)
+		}
+		if _, err := buildIngestPlacement(envName, exposure, "image"); err != nil {
+			return failK8s(ExitInvalidArgs, "invalid_args", err.Error(), err.Error(), false)
+		}
+		return runK8sSyncManifest(ctx, k8sBatchConfig{
+			manifestPath:        manifestFlags[0],
+			kubeCtx:             kubeCtx,
+			platform:            platform,
+			clusterID:           clusterID,
+			explicitSeq:         explicitSeq,
+			neutralLabels:       neutralLabels,
+			envName:             envName,
+			exposure:            exposure,
+			privatePatterns:     privatePatterns,
+			keepLocalHeld:       keepLocalHeld,
+			strictHeld:          strictHeld,
+			allowEmpty:          allowEmpty,
+			review:              review,
+			full:                full,
+			ciMode:              ciMode,
+			outputFmt:           outputFmt,
+			receiptPath:         receiptPath,
+			explicitRunID:       explicitRunID,
+			origin:              origin,
+			apiKey:              apiKey,
+			client:              client,
+			resolveTemplateTags: !noResolveTemplateTags,
+			concurrency:         concurrency,
+		}, out, errOut, env)
+	}
+	if concurrencySet {
+		return failK8s(ExitInvalidArgs, "invalid_args", "--concurrency requires batch --manifest", "", false)
+	}
+	if includeSuspended && !includeCronJobs {
+		return failK8s(ExitInvalidArgs, "invalid_args", "--include-suspended requires --include-cronjobs", "", false)
+	}
+	hasDiscoveryOpts := maxDepthSet || len(manifestFlags) > 0 || len(excludeFlags) > 0
 	if targeted {
 		if strings.TrimSpace(namespace) == "" {
-			fmt.Fprintln(errOut, "k8s sync: --workload requires --namespace")
-			return 2
+			return failK8s(ExitInvalidArgs, "invalid_args", "--workload requires --namespace", "", false)
 		}
 		if allNamespaces || pruneMissing {
-			fmt.Fprintln(errOut, "k8s sync: --workload cannot be combined with --all-namespaces or --prune-missing")
-			return 2
+			return failK8s(ExitInvalidArgs, "invalid_args", "--workload cannot be combined with --all-namespaces or --prune-missing", "", false)
 		}
 		if includeCronJobs || includeScaledZero || includeSuspended {
 			fmt.Fprintln(errOut, "k8s sync: --include-cronjobs, --include-scaled-zero, and --include-suspended are fleet-only flags")
 			return 2
 		}
+		if hasDiscoveryOpts && strings.TrimSpace(repoDir) == "" {
+			return failK8s(ExitInvalidArgs, "invalid_args", "--max-depth, --manifest, and --exclude require --repo", "", false)
+		}
 	} else {
 		if !allNamespaces && strings.TrimSpace(namespace) == "" {
-			fmt.Fprintln(errOut, "k8s sync: specify --all-namespaces or --namespace <ns> (or add --workload <kind/name> for a targeted deploy)")
-			return 2
+			return failK8s(ExitInvalidArgs, "invalid_args", "specify --all-namespaces or --namespace <ns> (or add --workload <kind/name> for a targeted deploy)", "", false)
 		}
 		if allNamespaces && strings.TrimSpace(namespace) != "" {
-			fmt.Fprintln(errOut, "k8s sync: --all-namespaces and --namespace are mutually exclusive")
-			return 2
+			return failK8s(ExitInvalidArgs, "invalid_args", "--all-namespaces and --namespace are mutually exclusive", "", false)
 		}
 		if noResolveTemplateTags {
 			fmt.Fprintln(errOut, "k8s sync: --no-resolve-template-tags applies only to targeted --workload syncs")
 			return 2
 		}
-		if strings.TrimSpace(repoDir) != "" || strings.TrimSpace(sbomFile) != "" || containerName != "" {
-			fmt.Fprintln(errOut, "k8s sync: --repo, --sbom, and --container require --workload")
-			return 2
+		if strings.TrimSpace(repoDir) != "" || strings.TrimSpace(sbomFile) != "" || strings.TrimSpace(binaryFile) != "" || containerName != "" {
+			return failK8s(ExitInvalidArgs, "invalid_args", "--repo, --sbom, --binary, and --container require --workload", "", false)
+		}
+		if hasDiscoveryOpts {
+			return failK8s(ExitInvalidArgs, "invalid_args", "--max-depth, --manifest, and --exclude require --repo (with --workload)", "", false)
 		}
 		if pruneMissing && strings.TrimSpace(platform) != "" {
-			fmt.Fprintln(errOut, "k8s sync: --platform cannot be combined with --prune-missing (pruning scopes by cluster/namespace, not architecture)")
-			return 2
+			return failK8s(ExitInvalidArgs, "invalid_args", "--platform cannot be combined with --prune-missing (pruning scopes by cluster/namespace, not architecture)", "", false)
 		}
 		if pruneMissing && allNamespaces && !includeKubeSystem {
-			fmt.Fprintln(errOut, "k8s sync: --include-kube-system=false cannot be combined with --all-namespaces --prune-missing (use --namespace <ns> --prune-missing instead)")
-			return 2
+			return failK8s(ExitInvalidArgs, "invalid_args", "--include-kube-system=false cannot be combined with --all-namespaces --prune-missing (use --namespace <ns> --prune-missing instead)", "", false)
 		}
 		if pruneMissing && !includeInitContainer {
-			fmt.Fprintln(errOut, "k8s sync: --include-init-containers=false cannot be combined with --prune-missing")
-			return 2
+			return failK8s(ExitInvalidArgs, "invalid_args", "--include-init-containers=false cannot be combined with --prune-missing", "", false)
 		}
 		if strings.TrimSpace(deployTSRaw) != "" && !allowFleetDeployTS {
-			fmt.Fprintln(errOut, "k8s sync: --deploy-ts is for targeted --workload deploys (pass --allow-fleet-deploy-ts only for serialized whole-cluster deployments)")
-			return 2
+			return failK8s(ExitInvalidArgs, "invalid_args", "--deploy-ts is for targeted --workload deploys (pass --allow-fleet-deploy-ts only for serialized whole-cluster deployments)", "", false)
 		}
 	}
 
 	explicitSeq, err := parseDeployTS(deployTSRaw)
 	if err != nil {
-		fmt.Fprintf(errOut, "k8s sync: %v\n", err)
-		return 2
+		return failK8s(ExitInvalidArgs, "invalid_args", err.Error(), "", false)
 	}
 
 	origin, err := validateIngestOrigin(originURL)
 	if err != nil {
-		fmt.Fprintf(errOut, "k8s sync: %v\n", err)
-		return 2
+		return failK8s(ExitInvalidArgs, "invalid_args", err.Error(), "", false)
 	}
 
 	var apiKey string
@@ -1678,14 +2187,34 @@ func runK8sSync(ctx context.Context, args []string, out, errOut io.Writer, env E
 	if !review {
 		apiKey, err = readIngestAPIKey(env)
 		if err != nil {
-			fmt.Fprintf(errOut, "k8s sync: %v\n", err)
-			return 2
+			return failK8s(ExitInvalidArgs, "invalid_args", err.Error(), "", false)
 		}
 		client, err = newIngestClient(caFile)
 		if err != nil {
-			fmt.Fprintf(errOut, "k8s sync: %v\n", err)
-			return 2
+			return failK8s(ExitInvalidArgs, "invalid_args", err.Error(), "", false)
 		}
+	}
+
+	var normManifests []string
+	for _, m := range manifestFlags {
+		clean, merr := normalizeManifestRelPath(m)
+		if merr != nil {
+			return failK8s(ExitInvalidArgs, "invalid_args", merr.Error(), "", false)
+		}
+		normManifests = append(normManifests, clean)
+	}
+	var normExcludes []string
+	for _, ex := range excludeFlags {
+		clean, xerr := normalizeExcludeGlob(ex)
+		if xerr != nil {
+			return failK8s(ExitInvalidArgs, "invalid_args", xerr.Error(), "", false)
+		}
+		normExcludes = append(normExcludes, clean)
+	}
+	repoOpts := repoProjectOptions{
+		MaxDepth:  maxDepth,
+		Manifests: normManifests,
+		Excludes:  normExcludes,
 	}
 
 	// Validate private patterns and optional .patkp.json.
@@ -1695,16 +2224,14 @@ func runK8sSync(ctx context.Context, args []string, out, errOut io.Writer, env E
 	}
 	repoCfg, err := loadRepoPatkpConfig(patkpCfgDir)
 	if err != nil {
-		fmt.Fprintf(errOut, "k8s sync: %v\n", err)
-		return 2
+		return failK8s(ExitInvalidArgs, "invalid_args", err.Error(), "", false)
 	}
 	var privatePatterns []string
 	privatePatterns = append(privatePatterns, repoCfg.PrivatePatterns...)
 	for _, p := range privateFlags {
 		clean, ok := normalizePrivatePattern(p)
 		if !ok {
-			fmt.Fprintln(errOut, "k8s sync: invalid --private pattern")
-			return 2
+			return failK8s(ExitInvalidArgs, "invalid_args", "invalid --private pattern", "", false)
 		}
 		privatePatterns = append(privatePatterns, clean)
 	}
@@ -1719,14 +2246,12 @@ func runK8sSync(ctx context.Context, args []string, out, errOut io.Writer, env E
 	rawClusterID := strings.TrimSpace(clusterID)
 	if rawClusterID != "" {
 		if len(rawClusterID) > 120 || hasASCIIControlChars(rawClusterID) || strings.Contains(rawClusterID, "/") {
-			fmt.Fprintln(errOut, "k8s sync: invalid --cluster-id (1–120 bytes, no control characters or '/')")
-			return 2
+			return failK8s(ExitInvalidArgs, "invalid_args", "invalid --cluster-id (1–120 bytes, no control characters or '/')", "", false)
 		}
 	} else {
 		uid, uerr := k8s.ClusterUID(ctx, kubeCtx, k8sOpts)
 		if uerr != nil {
-			fmt.Fprintln(errOut, "k8s sync: could not read kube-system namespace UID (check RBAC or pass --cluster-id <id>)")
-			return 1
+			return failK8s(ExitError, "cluster_uid_unavailable", "could not read kube-system namespace UID (check RBAC or pass --cluster-id <id>)", "", false)
 		}
 		rawClusterID = "k8s-uid-" + uid
 	}
@@ -1761,49 +2286,46 @@ func runK8sSync(ctx context.Context, args []string, out, errOut io.Writer, env E
 		if targeted || explicitSeq > 0 {
 			errMode = ingestErrTargeted
 		}
-		fmt.Fprintf(errOut, "k8s sync: %s\n", describeIngestError(classifyK8sErr(err), errMode))
-		return 1
+		kerr := classifyK8sErr(err)
+		code, ec, retryable := classifyExitCode(kerr)
+		return failK8s(code, ec, describeIngestError(kerr, errMode), receiptSafeErrorMessage(kerr, errMode), retryable)
 	}
 
 	selected := selectSyncTargets(discReport.Targets, workload, containerName, platform, includeInitContainer)
 
 	if targeted {
 		if len(selected) == 0 {
-			fmt.Fprintln(errOut, "k8s sync: no running pods matched the requested workload")
-			return 1
+			return failK8s(ExitWorkloadUnavailable, "workload_unavailable", "no running pods matched the requested workload", "", false)
 		}
 		// Refuse ambiguous multi-container combined scans without --container (AK10).
-		if (strings.TrimSpace(repoDir) != "" || strings.TrimSpace(sbomFile) != "") && containerName == "" {
+		if (strings.TrimSpace(repoDir) != "" || strings.TrimSpace(sbomFile) != "" || strings.TrimSpace(binaryFile) != "") && containerName == "" {
 			containers := map[string]bool{}
 			for _, t := range selected {
 				containers[t.Container] = true
 			}
 			if len(containers) > 1 {
-				fmt.Fprintf(errOut, "k8s sync: workload has %d containers; specify --container <name> when combining --repo or --sbom\n", len(containers))
-				return 2
+				return failK8s(ExitInvalidArgs, "invalid_args", fmt.Sprintf("workload has %d containers; specify --container <name> when combining --repo, --sbom, or --binary", len(containers)), "", false)
 			}
 		}
 	}
 
-	// Project optional --repo and --sbom once for targeted combined sync.
+	// Project optional --repo, --sbom, and --binary once for targeted combined sync.
 	var extraParts []Projection
 	hasAppInput := false
 	if strings.TrimSpace(repoDir) != "" {
-		rp, rerr := projectRepoDirChecked(ctx, repoDir, privatePatterns, ciMode, !review && !allowEmpty)
+		rp, rerr := projectRepoDirWithOptions(ctx, repoDir, privatePatterns, ciMode, !review && !allowEmpty, repoOpts)
 		if rerr != nil {
 			if errors.Is(rerr, errEmpty) {
-				fmt.Fprintln(errOut, "k8s sync: repository SBOM lists no package of a covered ecosystem, as a failed generator's stub would; nothing sent (--allow-empty sends an empty inventory)")
-				return 2
+				return failK8s(ExitInvalidArgs, "empty_inventory", "repository SBOM lists no package of a covered ecosystem, as a failed generator's stub would; nothing sent (--allow-empty sends an empty inventory)", "", false)
 			}
-			fmt.Fprintf(errOut, "k8s sync: %s\n", describeIngestError(rerr, ingestErrTargeted))
-			return 1
+			code, ec, retryable := classifyExitCode(rerr)
+			return failK8s(code, ec, describeIngestError(rerr, ingestErrTargeted), receiptSafeErrorMessage(rerr, ingestErrTargeted), retryable)
 		}
 		// Refuse empty application projections by default so a broken
 		// generator or stripped manifest never silently wipes app dependencies
 		// while preserving coverage_scope='combined'.
 		if !review && rp.Packages == 0 && !allowEmpty {
-			fmt.Fprintln(errOut, "k8s sync: --repo lists no package of a covered ecosystem; nothing sent (--allow-empty sends an empty inventory)")
-			return 2
+			return failK8s(ExitInvalidArgs, "empty_inventory", "--repo lists no package of a covered ecosystem; nothing sent (--allow-empty sends an empty inventory)", "", false)
 		}
 		extraParts = append(extraParts, rp)
 		hasAppInput = true
@@ -1811,14 +2333,25 @@ func runK8sSync(ctx context.Context, args []string, out, errOut io.Writer, env E
 	if strings.TrimSpace(sbomFile) != "" {
 		sp, serr := projectSBOMFile(ctx, sbomFile, repoDir, privatePatterns, ciMode)
 		if serr != nil {
-			fmt.Fprintf(errOut, "k8s sync: %s\n", describeIngestError(serr, ingestErrTargeted))
-			return 1
+			code, ec, retryable := classifyExitCode(serr)
+			return failK8s(code, ec, describeIngestError(serr, ingestErrTargeted), receiptSafeErrorMessage(serr, ingestErrTargeted), retryable)
 		}
 		if !review && sp.Packages == 0 && !allowEmpty {
-			fmt.Fprintln(errOut, "k8s sync: --sbom lists no package of a covered ecosystem, as a failed generator's stub would; nothing sent (--allow-empty sends an empty inventory)")
-			return 2
+			return failK8s(ExitInvalidArgs, "empty_inventory", "--sbom lists no package of a covered ecosystem, as a failed generator's stub would; nothing sent (--allow-empty sends an empty inventory)", "", false)
 		}
 		extraParts = append(extraParts, sp)
+		hasAppInput = true
+	}
+	if strings.TrimSpace(binaryFile) != "" {
+		bp, berr := projectBinaryFile(ctx, binaryFile, repoDir, privatePatterns, ciMode)
+		if berr != nil {
+			code, ec, retryable := classifyExitCode(berr)
+			return failK8s(code, ec, describeIngestError(berr, ingestErrTargeted), receiptSafeErrorMessage(berr, ingestErrTargeted), retryable)
+		}
+		if !review && bp.Packages == 0 && !allowEmpty {
+			return failK8s(ExitInvalidArgs, "empty_inventory", "--binary lists no package of a covered ecosystem; nothing sent (--allow-empty sends an empty inventory)", "", false)
+		}
+		extraParts = append(extraParts, bp)
 		hasAppInput = true
 	}
 
@@ -1828,8 +2361,7 @@ func runK8sSync(ctx context.Context, args []string, out, errOut io.Writer, env E
 	}
 	placement, err := buildIngestPlacement(envName, exposure, "image")
 	if err != nil {
-		fmt.Fprintf(errOut, "k8s sync: %v\n", err)
-		return 2
+		return failK8s(ExitInvalidArgs, "invalid_args", err.Error(), "", false)
 	}
 
 	cache := NewOCIScanCache()
@@ -1944,7 +2476,21 @@ func runK8sSync(ctx context.Context, args []string, out, errOut io.Writer, env E
 		partialDiscovery = !targeted && (discReport.Degraded || unverifiedPlatformPruneSuppress)
 		platformDegraded bool
 		activeKeys       []string
+		targetReceipts   []TargetReceipt
+		aggComponents    ReceiptComponents
+		failCode         int
+		failErrCode      string
+		failErrMsg       string
+		failRetryable    bool
 	)
+	recordK8sFailure := func(code int, errCode, msg string, retryable bool) {
+		if failCode == 0 || code == ExitAuthFailure || code == ExitAuthzFailure || code == ExitPrivacyViolation || code == ExitConflict {
+			failCode = code
+			failErrCode = errCode
+			failErrMsg = msg
+			failRetryable = retryable
+		}
+	}
 	activeKeySet := map[string]bool{}
 
 	// Group selected targets by their final external_key BEFORE uploading
@@ -1976,7 +2522,7 @@ func runK8sSync(ctx context.Context, args []string, out, errOut io.Writer, env E
 		g.targets = append(g.targets, indexedTarget{idx: i, tgt: tgt})
 	}
 
-	if review {
+	if review && outputFmt != "json" {
 		fmt.Fprintln(out, "Review only: nothing will be sent.")
 	}
 
@@ -2059,17 +2605,28 @@ func runK8sSync(ctx context.Context, args []string, out, errOut io.Writer, env E
 			if !reportwire.ValidUnresolvedReason(reason) {
 				reason = "unverifiable_image_id"
 			}
-			// Never upload an empty unresolved payload when --repo or --sbom was requested,
+			// Never upload an empty unresolved payload when --repo, --sbom, or --binary was requested,
 			// so a partial combined claim is never misrepresented.
 			if hasAppInput {
 				partialDiscovery = true
 				failedCount++
+				msg := fmt.Sprintf("target image unresolved (%s); cannot submit combined inventory without a verified container image", reason)
+				recordK8sFailure(ExitWorkloadUnavailable, "workload_unavailable", msg, false)
+				targetReceipts = append(targetReceipts, TargetReceipt{Target: extKey, Status: "error", ErrorCode: "workload_unavailable", ErrorMessage: msg})
 				if ciMode {
 					fmt.Fprintf(errOut, "k8s sync: target image unresolved (%s); nothing sent\n", reason)
 				} else {
 					fmt.Fprintf(errOut, "k8s sync: %s unresolved (%s); cannot submit combined inventory without a verified container image\n", targetLabel, reason)
 				}
 				return
+			}
+			unresRunID := newRun()
+			if explicitRunID != "" {
+				if len(groupOrder) == 1 {
+					unresRunID = explicitRunID
+				} else {
+					unresRunID = deriveTargetRunID(explicitRunID, extKey)
+				}
 			}
 			hdr := ingestBody{
 				ExternalKey:      extKey,
@@ -2085,7 +2642,7 @@ func runK8sSync(ctx context.Context, args []string, out, errOut io.Writer, env E
 				IsCronJob:        isCronJob,
 				ChangeReported:   changeReported,
 				Placement:        placement,
-				Run:              newRun(),
+				Run:              unresRunID,
 				Sequence:         seq,
 				Collected:        at.Format(time.RFC3339Nano),
 			}
@@ -2093,14 +2650,25 @@ func runK8sSync(ctx context.Context, args []string, out, errOut io.Writer, env E
 			if eerr != nil {
 				partialDiscovery = true
 				failedCount++
+				code, ec, retryable := classifyExitCode(eerr)
+				recordK8sFailure(code, ec, eerr.Error(), retryable)
+				targetReceipts = append(targetReceipts, TargetReceipt{Target: extKey, RunID: unresRunID, Status: "error", ErrorCode: ec, ErrorMessage: eerr.Error(), Retryable: retryable})
 				if !ciMode {
 					fmt.Fprintf(errOut, "k8s sync: skipped %s (%v)\n", targetLabel, eerr)
 				}
 				return
 			}
 			if review {
-				renderIngestReview(out, targetLabel, hdr, Projection{}, bodies, full)
+				if outputFmt != "json" {
+					renderIngestReview(out, targetLabel, hdr, Projection{}, bodies, full)
+				}
 				unresolvedCount++
+				targetReceipts = append(targetReceipts, TargetReceipt{
+					Target:   extKey,
+					RunID:    unresRunID,
+					Status:   "reviewed",
+					Coverage: "os_only",
+				})
 				if !activeKeySet[extKey] {
 					activeKeySet[extKey] = true
 					activeKeys = append(activeKeys, extKey)
@@ -2111,10 +2679,12 @@ func runK8sSync(ctx context.Context, args []string, out, errOut io.Writer, env E
 			if targeted || explicitSeq > 0 {
 				uploadErrMode = ingestErrTargeted
 			}
-			if perr := postIngestRun(ctx, client, origin, apiKey, bodies, ciMode); perr != nil {
+			ingestStatus, perr := postIngestRunWithStatus(ctx, client, origin, apiKey, bodies, ciMode)
+			if perr != nil {
 				var se *ingestStatusError
 				if !targeted && errors.As(perr, &se) && se.httpCode == http.StatusConflict && (se.status == "ignored" || se.status == "removed") {
 					excludedCount++
+					targetReceipts = append(targetReceipts, TargetReceipt{Target: extKey, RunID: unresRunID, Status: "excluded"})
 					if !ciMode {
 						fmt.Fprintf(out, "k8s sync: skipped excluded %s (%s)\n", targetLabel, describeIngestError(perr, uploadErrMode))
 					}
@@ -2122,14 +2692,25 @@ func runK8sSync(ctx context.Context, args []string, out, errOut io.Writer, env E
 				}
 				partialDiscovery = true
 				failedCount++
+				code, ec, retryable := classifyExitCode(perr)
+				msg := describeIngestError(perr, uploadErrMode)
+				recordK8sFailure(code, ec, msg, retryable)
+				targetReceipts = append(targetReceipts, TargetReceipt{Target: extKey, RunID: unresRunID, Status: "error", ErrorCode: ec, ErrorMessage: msg, Retryable: retryable})
 				if ciMode {
-					fmt.Fprintf(errOut, "k8s sync: target upload failed: %s\n", describeIngestError(perr, uploadErrMode))
+					fmt.Fprintf(errOut, "k8s sync: target upload failed: %s\n", msg)
 				} else {
-					fmt.Fprintf(errOut, "k8s sync: %s failed: %s\n", targetLabel, describeIngestError(perr, uploadErrMode))
+					fmt.Fprintf(errOut, "k8s sync: %s failed: %s\n", targetLabel, msg)
 				}
 				return
 			}
 			unresolvedCount++
+			targetReceipts = append(targetReceipts, TargetReceipt{
+				Target:       extKey,
+				RunID:        unresRunID,
+				Status:       "unresolved",
+				IngestStatus: ingestStatus,
+				Coverage:     "os_only",
+			})
 			if !activeKeySet[extKey] {
 				activeKeySet[extKey] = true
 				activeKeys = append(activeKeys, extKey)
@@ -2140,24 +2721,33 @@ func runK8sSync(ctx context.Context, args []string, out, errOut io.Writer, env E
 		if degradedGrp {
 			partialDiscovery = true
 			failedCount++
+			msg := "controller ownership lookup degraded; refusing fallback identity"
+			recordK8sFailure(ExitIncompleteDiscovery, "incomplete_discovery", msg, false)
+			targetReceipts = append(targetReceipts, TargetReceipt{Target: extKey, Status: "skipped", ErrorCode: "incomplete_discovery", ErrorMessage: msg})
 			if !ciMode {
-				fmt.Fprintf(errOut, "k8s sync: skipped %s (controller ownership lookup degraded; refusing fallback identity)\n", targetLabel)
+				fmt.Fprintf(errOut, "k8s sync: skipped %s (%s)\n", targetLabel, msg)
 			}
 			continue
 		}
 		if divergentGrp {
 			partialDiscovery = true
 			failedCount++
+			msg := "rollout in progress: multiple digests on same target"
+			recordK8sFailure(ExitWorkloadUnavailable, "workload_unavailable", msg, false)
+			targetReceipts = append(targetReceipts, TargetReceipt{Target: extKey, Status: "skipped", ErrorCode: "workload_unavailable", ErrorMessage: msg})
 			if !ciMode {
-				fmt.Fprintf(errOut, "k8s sync: skipped %s (rollout in progress: multiple digests on same target)\n", targetLabel)
+				fmt.Fprintf(errOut, "k8s sync: skipped %s (%s)\n", targetLabel, msg)
 			}
 			continue
 		}
 		if anyRunning && nodeUnknownGrp {
 			partialDiscovery = true
 			failedCount++
+			msg := "node platform lookup unavailable; pass --platform for targeted sync"
+			recordK8sFailure(ExitIncompleteDiscovery, "incomplete_discovery", msg, false)
+			targetReceipts = append(targetReceipts, TargetReceipt{Target: extKey, Status: "skipped", ErrorCode: "incomplete_discovery", ErrorMessage: msg})
 			if !ciMode {
-				fmt.Fprintf(errOut, "k8s sync: skipped %s (node platform lookup unavailable; pass --platform for targeted sync)\n", targetLabel)
+				fmt.Fprintf(errOut, "k8s sync: skipped %s (%s)\n", targetLabel, msg)
 			}
 			continue
 		}
@@ -2188,6 +2778,9 @@ func runK8sSync(ctx context.Context, args []string, out, errOut io.Writer, env E
 		if perr != nil {
 			partialDiscovery = true
 			failedCount++
+			code, ec, retryable := classifyExitCode(perr)
+			recordK8sFailure(code, ec, perr.Error(), retryable)
+			targetReceipts = append(targetReceipts, TargetReceipt{Target: extKey, Status: "error", ErrorCode: ec, ErrorMessage: perr.Error(), Retryable: retryable})
 			if !ciMode {
 				fmt.Fprintf(errOut, "k8s sync: skipped %s (%v)\n", targetLabel, perr)
 			}
@@ -2198,8 +2791,16 @@ func runK8sSync(ctx context.Context, args []string, out, errOut io.Writer, env E
 
 		if !review {
 			if herr := checkHeldPolicy(merged, keepLocalHeld, strictHeld, ciMode, syncedCount+unresolvedCount); herr != nil {
-				fmt.Fprintf(errOut, "k8s sync: %v\n", herr)
-				return 2
+				return failK8s(ExitPrivacyViolation, "privacy_policy_violation", herr.Error(), receiptSafeErrorMessage(herr, ingestErrTargeted), false)
+			}
+		}
+
+		runID := newRun()
+		if explicitRunID != "" {
+			if len(groupOrder) == 1 {
+				runID = explicitRunID
+			} else {
+				runID = deriveTargetRunID(explicitRunID, extKey)
 			}
 		}
 
@@ -2216,7 +2817,7 @@ func runK8sSync(ctx context.Context, args []string, out, errOut io.Writer, env E
 			IsCronJob:      isCronJob,
 			ChangeReported: changeReported,
 			Placement:      placement,
-			Run:            newRun(),
+			Run:            runID,
 			Sequence:       seq,
 			Collected:      at.Format(time.RFC3339Nano),
 		}
@@ -2224,15 +2825,35 @@ func runK8sSync(ctx context.Context, args []string, out, errOut io.Writer, env E
 		if eerr != nil {
 			partialDiscovery = true
 			failedCount++
+			code, ec, retryable := classifyExitCode(eerr)
+			recordK8sFailure(code, ec, eerr.Error(), retryable)
+			targetReceipts = append(targetReceipts, TargetReceipt{Target: extKey, Status: "error", RunID: runID, ErrorCode: ec, ErrorMessage: eerr.Error(), Retryable: retryable})
 			if !ciMode {
 				fmt.Fprintf(errOut, "k8s sync: skipped %s (%v)\n", targetLabel, eerr)
 			}
 			continue
 		}
 
+		compCounts := countReceiptComponents(merged)
+		invDigest := computeInventoryDigest(merged.Rows)
+
 		if review {
-			renderIngestReview(out, targetLabel, hdr, merged, bodies, full)
+			if outputFmt != "json" {
+				renderIngestReview(out, targetLabel, hdr, merged, bodies, full)
+			}
 			syncedCount++
+			aggComponents.Total += compCounts.Total
+			aggComponents.Application += compCounts.Application
+			aggComponents.OperatingSystem += compCounts.OperatingSystem
+			aggComponents.Omitted += compCounts.Omitted
+			targetReceipts = append(targetReceipts, TargetReceipt{
+				Target:          extKey,
+				Status:          "reviewed",
+				RunID:           runID,
+				Components:      compCounts,
+				Coverage:        coverageScope,
+				InventoryDigest: invDigest,
+			})
 			if !activeKeySet[extKey] {
 				activeKeySet[extKey] = true
 				activeKeys = append(activeKeys, extKey)
@@ -2244,27 +2865,61 @@ func runK8sSync(ctx context.Context, args []string, out, errOut io.Writer, env E
 		if targeted || explicitSeq > 0 {
 			uploadErrMode = ingestErrTargeted
 		}
-		if perr := postIngestRun(ctx, client, origin, apiKey, bodies, ciMode); perr != nil {
+		ingestStatus, perr := postIngestRunWithStatus(ctx, client, origin, apiKey, bodies, ciMode)
+		if perr != nil {
 			var se *ingestStatusError
 			if !targeted && errors.As(perr, &se) && se.httpCode == http.StatusConflict && (se.status == "ignored" || se.status == "removed") {
 				// Owner-excluded workload in fleet mode: expected no-op that does not
 				// fail the sync or suppress pruning of unrelated deleted workloads.
 				excludedCount++
-				if !ciMode {
+				targetReceipts = append(targetReceipts, TargetReceipt{
+					Target:    extKey,
+					Status:    "excluded",
+					RunID:     runID,
+					ErrorCode: se.status,
+				})
+				if !ciMode && outputFmt != "json" {
 					fmt.Fprintf(out, "k8s sync: skipped excluded %s (%s)\n", targetLabel, describeIngestError(perr, uploadErrMode))
 				}
 				continue
 			}
 			partialDiscovery = true
 			failedCount++
+			code, ec, retryable := classifyExitCode(perr)
+			msg := describeIngestError(perr, uploadErrMode)
+			recordK8sFailure(code, ec, msg, retryable)
+			targetReceipts = append(targetReceipts, TargetReceipt{
+				Target:          extKey,
+				Status:          "error",
+				RunID:           runID,
+				Components:      compCounts,
+				Coverage:        coverageScope,
+				InventoryDigest: invDigest,
+				Retryable:       retryable,
+				ErrorCode:       ec,
+				ErrorMessage:    msg,
+			})
 			if ciMode {
-				fmt.Fprintf(errOut, "k8s sync: target upload failed: %s\n", describeIngestError(perr, uploadErrMode))
+				fmt.Fprintf(errOut, "k8s sync: target upload failed: %s\n", msg)
 			} else {
-				fmt.Fprintf(errOut, "k8s sync: %s failed: %s\n", targetLabel, describeIngestError(perr, uploadErrMode))
+				fmt.Fprintf(errOut, "k8s sync: %s failed: %s\n", targetLabel, msg)
 			}
 			continue
 		}
 		syncedCount++
+		aggComponents.Total += compCounts.Total
+		aggComponents.Application += compCounts.Application
+		aggComponents.OperatingSystem += compCounts.OperatingSystem
+		aggComponents.Omitted += compCounts.Omitted
+		targetReceipts = append(targetReceipts, TargetReceipt{
+			Target:          extKey,
+			Status:          "ok",
+			IngestStatus:    ingestStatus,
+			RunID:           runID,
+			Components:      compCounts,
+			Coverage:        coverageScope,
+			InventoryDigest: invDigest,
+		})
 		if !activeKeySet[extKey] {
 			activeKeySet[extKey] = true
 			activeKeys = append(activeKeys, extKey)
@@ -2281,20 +2936,52 @@ func runK8sSync(ctx context.Context, args []string, out, errOut io.Writer, env E
 		}
 	}
 
-	if review {
-		if pruneMissing {
-			pruneScope := ""
-			if !allNamespaces {
-				pruneScope = buildK8sScopeKey(rawClusterID, namespace, neutralLabels, neutralSalt)
+	buildK8sReceipt := func(status string, exitCode int, errCode, errMsg string, retryable bool) Receipt {
+		r := Receipt{
+			Schema:       ReceiptSchemaVersion,
+			Command:      "k8s sync",
+			Status:       status,
+			RunID:        explicitRunID,
+			Sequence:     seq,
+			Coverage:     coverageScope,
+			Retryable:    retryable,
+			ExitCode:     exitCode,
+			ErrorCode:    errCode,
+			ErrorMessage: errMsg,
+			Targets:      targetReceipts,
+		}
+		if len(targetReceipts) == 1 {
+			t0 := targetReceipts[0]
+			r.Target = t0.Target
+			if r.RunID == "" {
+				r.RunID = t0.RunID
 			}
-			fmt.Fprintf(out, "Prune preview: sync_group=%s scope_key=%q active_keys=%d include_cronjobs=%v partial=%v\n", syncGroup, pruneScope, len(activeKeys), effectiveIncludeCronJobs, partialDiscovery)
+			r.IngestStatus = t0.IngestStatus
+			r.Components = t0.Components
+			r.InventoryDigest = t0.InventoryDigest
+		} else if syncedCount > 0 {
+			c := aggComponents
+			r.Components = &c
 		}
-		if unresolvedCount > 0 {
-			fmt.Fprintf(out, "Reviewed %d target(s) (%d unresolved, %d skipped); nothing sent.\n", syncedCount, unresolvedCount, failedCount)
-		} else {
-			fmt.Fprintf(out, "Reviewed %d target(s) (%d skipped); nothing sent.\n", syncedCount, failedCount)
+		return r
+	}
+
+	if review {
+		if outputFmt != "json" {
+			if pruneMissing {
+				pruneScope := ""
+				if !allNamespaces {
+					pruneScope = buildK8sScopeKey(rawClusterID, namespace, neutralLabels, neutralSalt)
+				}
+				fmt.Fprintf(out, "Prune preview: sync_group=%s scope_key=%q active_keys=%d include_cronjobs=%v partial=%v\n", syncGroup, pruneScope, len(activeKeys), effectiveIncludeCronJobs, partialDiscovery)
+			}
+			if unresolvedCount > 0 {
+				fmt.Fprintf(out, "Reviewed %d target(s) (%d unresolved, %d skipped); nothing sent.\n", syncedCount, unresolvedCount, failedCount)
+			} else {
+				fmt.Fprintf(out, "Reviewed %d target(s) (%d skipped); nothing sent.\n", syncedCount, failedCount)
+			}
 		}
-		return 0
+		return emitReceipt(out, errOut, outputFmt, receiptPath, buildK8sReceipt("reviewed", ExitSuccess, "", "", false))
 	}
 
 	// Authoritative fleet pruning (suppressed automatically on any partial discovery / upload failure).
@@ -2320,7 +3007,10 @@ func runK8sSync(ctx context.Context, args []string, out, errOut io.Writer, env E
 			}
 			if perr := postIngestPrune(ctx, client, origin, apiKey, pb, ciMode); perr != nil {
 				pruneFailed = true
-				fmt.Fprintf(errOut, "k8s sync: prune failed: %s\n", describeIngestError(perr, ingestErrPrune))
+				code, ec, retryable := classifyExitCode(perr)
+				msg := describeIngestError(perr, ingestErrPrune)
+				recordK8sFailure(code, ec, msg, retryable)
+				fmt.Fprintf(errOut, "k8s sync: prune failed: %s\n", msg)
 			}
 		}
 	}
@@ -2328,27 +3018,40 @@ func runK8sSync(ctx context.Context, args []string, out, errOut io.Writer, env E
 	// Report incomplete fleet discovery counts (counts-only, zero workload
 	// names) and fail non-zero even when --prune-missing is not set.
 	if !targeted && discReport.Degraded {
-		fmt.Fprintf(errOut, "k8s sync: discovery was incomplete (%d non-ready pod(s), %d empty imageID(s), %d controller lookup error(s), %d node lookup error(s))\n",
+		degradedMsg := fmt.Sprintf("discovery was incomplete (%d non-ready pod(s), %d empty imageID(s), %d controller lookup error(s), %d node lookup error(s))",
 			discReport.SkippedNonReadyPods, discReport.SkippedEmptyImageIDs, discReport.ControllerLookupErrs, discReport.NodeLookupErrs)
+		fmt.Fprintf(errOut, "k8s sync: %s\n", degradedMsg)
+		recordK8sFailure(ExitIncompleteDiscovery, "incomplete_discovery", degradedMsg, false)
 	}
 
-	if ciMode {
-		if unresolvedCount > 0 {
-			fmt.Fprintf(out, "k8s sync: synced %d target(s), %d unresolved, %d excluded, %d failed\n", syncedCount, unresolvedCount, excludedCount, failedCount)
+	if outputFmt != "json" {
+		if ciMode {
+			if unresolvedCount > 0 {
+				fmt.Fprintf(out, "k8s sync: synced %d target(s), %d unresolved, %d excluded, %d failed\n", syncedCount, unresolvedCount, excludedCount, failedCount)
+			} else {
+				fmt.Fprintf(out, "k8s sync: synced %d target(s), %d excluded, %d failed\n", syncedCount, excludedCount, failedCount)
+			}
 		} else {
-			fmt.Fprintf(out, "k8s sync: synced %d target(s), %d excluded, %d failed\n", syncedCount, excludedCount, failedCount)
-		}
-	} else {
-		if unresolvedCount > 0 {
-			fmt.Fprintf(out, "Synced %d Kubernetes target(s) (%d unresolved, %d excluded, %d failed, %d OCI image fetch(es)).\n", syncedCount, unresolvedCount, excludedCount, failedCount, cache.Fetches)
-		} else {
-			fmt.Fprintf(out, "Synced %d Kubernetes target(s) (%d excluded, %d failed, %d OCI image fetch(es)).\n", syncedCount, excludedCount, failedCount, cache.Fetches)
+			if unresolvedCount > 0 {
+				fmt.Fprintf(out, "Synced %d Kubernetes target(s) (%d unresolved, %d excluded, %d failed, %d OCI image fetch(es)).\n", syncedCount, unresolvedCount, excludedCount, failedCount, cache.Fetches)
+			} else {
+				fmt.Fprintf(out, "Synced %d Kubernetes target(s) (%d excluded, %d failed, %d OCI image fetch(es)).\n", syncedCount, excludedCount, failedCount, cache.Fetches)
+			}
 		}
 	}
 	if failedCount > 0 || pruneFailed || (!targeted && (discReport.Degraded || platformDegraded)) {
-		return 1
+		if failCode == 0 {
+			if platformDegraded {
+				failCode = ExitIncompleteDiscovery
+				failErrCode = "incomplete_discovery"
+			} else {
+				failCode = ExitError
+				failErrCode = "error"
+			}
+		}
+		return emitReceipt(out, errOut, outputFmt, receiptPath, buildK8sReceipt("error", failCode, failErrCode, failErrMsg, failRetryable))
 	}
-	return 0
+	return emitReceipt(out, errOut, outputFmt, receiptPath, buildK8sReceipt("ok", ExitSuccess, "", "", false))
 }
 
 // PushMain implements `patkp push ...`.
@@ -2360,7 +3063,11 @@ func PushMain(ctx context.Context, args []string, out, errOut io.Writer, env Env
 		imageRef      string
 		platform      string
 		repoDir       string
+		maxDepth      int
+		manifestFlags list
+		excludeFlags  list
 		sbomFile      string
+		binaryFile    string
 		deployTSRaw   string
 		neutralLabels bool
 		envName       string
@@ -2372,6 +3079,9 @@ func PushMain(ctx context.Context, args []string, out, errOut io.Writer, env Env
 		review        bool
 		full          bool
 		ciMode        bool
+		outputRaw     string
+		receiptPath   string
+		runIDRaw      string
 		originURL     string
 		caFile        string
 	)
@@ -2379,7 +3089,11 @@ func PushMain(ctx context.Context, args []string, out, errOut io.Writer, env Env
 	fs.StringVar(&imageRef, "image", "", "")
 	fs.StringVar(&platform, "platform", "", "")
 	fs.StringVar(&repoDir, "repo", "", "")
+	fs.IntVar(&maxDepth, "max-depth", 0, "")
+	fs.Var(&manifestFlags, "manifest", "")
+	fs.Var(&excludeFlags, "exclude", "")
 	fs.StringVar(&sbomFile, "sbom", "", "")
+	fs.StringVar(&binaryFile, "binary", "", "")
 	fs.StringVar(&deployTSRaw, "deploy-ts", "", "")
 	fs.BoolVar(&neutralLabels, "neutral-labels", false, "")
 	fs.StringVar(&envName, "env", "", "")
@@ -2391,32 +3105,82 @@ func PushMain(ctx context.Context, args []string, out, errOut io.Writer, env Env
 	fs.BoolVar(&review, "review", false, "")
 	fs.BoolVar(&full, "full", false, "")
 	fs.BoolVar(&ciMode, "ci", false, "")
+	fs.StringVar(&outputRaw, "output", "text", "")
+	fs.StringVar(&receiptPath, "receipt", "", "")
+	fs.StringVar(&runIDRaw, "run-id", "", "")
 	fs.StringVar(&originURL, "url", defaultIngestOrigin, "")
 	fs.StringVar(&caFile, "ca", "", "")
 
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			writePushHelp(out)
-			return 0
+			return ExitSuccess
 		}
 		if strings.Contains(err.Error(), "api-key") {
 			fmt.Fprintln(errOut, "push: API keys are never accepted as CLI flags; set PATKP_API_KEY in the environment")
-			return 2
+			return ExitInvalidArgs
 		}
 		fmt.Fprintf(errOut, "push: %v\n", usageError(errors.New("invalid flags; run 'patkp push --help'"), err, args))
-		return 2
+		return ExitInvalidArgs
 	}
+	outputFmt, err := validateOutputFormat(outputRaw)
+	if err != nil {
+		fmt.Fprintf(errOut, "push: %v\n", err)
+		return ExitInvalidArgs
+	}
+	var (
+		extKey        string
+		runID         string
+		seq           int64
+		coverageScope string
+		compCounts    *ReceiptComponents
+		invDigest     string
+	)
+	failPush := func(code int, errCode, userMsg, receiptMsg string, retryable bool) int {
+		if userMsg != "" {
+			fmt.Fprintf(errOut, "push: %s\n", userMsg)
+		}
+		if receiptMsg == "" {
+			receiptMsg = userMsg
+		}
+		return emitReceipt(out, errOut, outputFmt, receiptPath, Receipt{
+			Schema:          ReceiptSchemaVersion,
+			Command:         "push",
+			Status:          "error",
+			RunID:           runID,
+			Sequence:        seq,
+			Target:          extKey,
+			Components:      compCounts,
+			Coverage:        coverageScope,
+			InventoryDigest: invDigest,
+			Retryable:       retryable,
+			ExitCode:        code,
+			ErrorCode:       errCode,
+			ErrorMessage:    receiptMsg,
+		})
+	}
+	explicitRunID, err := validateRunID(runIDRaw)
+	if err != nil {
+		return failPush(ExitInvalidArgs, "invalid_args", err.Error(), "", false)
+	}
+	runID = explicitRunID
 	if fs.NArg() > 0 {
-		fmt.Fprintln(errOut, "push: unexpected positional arguments; run 'patkp push --help'")
-		return 2
+		return failPush(ExitInvalidArgs, "invalid_args", "unexpected positional arguments; run 'patkp push --help'", "", false)
 	}
 	if review && ciMode {
-		fmt.Fprintln(errOut, "push: --review cannot be combined with --ci (run --review locally to inspect outgoing payloads)")
-		return 2
+		return failPush(ExitInvalidArgs, "invalid_args", "--review cannot be combined with --ci (run --review locally to inspect outgoing payloads)", "", false)
 	}
 	if full && !review {
-		fmt.Fprintln(errOut, "push: --full requires --review")
-		return 2
+		return failPush(ExitInvalidArgs, "invalid_args", "--full requires --review", "", false)
+	}
+	maxDepthSet := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "max-depth" {
+			maxDepthSet = true
+		}
+	})
+	if maxDepthSet && maxDepth <= 0 {
+		return failPush(ExitInvalidArgs, "invalid_args", "--max-depth must be a positive integer", "", false)
 	}
 	if ciMode && !strictHeld {
 		keepLocalHeld = true
@@ -2425,27 +3189,49 @@ func PushMain(ctx context.Context, args []string, out, errOut io.Writer, env Env
 	hasImage := strings.TrimSpace(imageRef) != ""
 	hasRepo := strings.TrimSpace(repoDir) != ""
 	hasSBOM := strings.TrimSpace(sbomFile) != ""
-	if !hasImage && !hasRepo && !hasSBOM {
-		fmt.Fprintln(errOut, "push: specify at least one of --image, --repo, or --sbom")
-		return 2
+	hasBinary := strings.TrimSpace(binaryFile) != ""
+	if !hasImage && !hasRepo && !hasSBOM && !hasBinary {
+		return failPush(ExitInvalidArgs, "invalid_args", "specify at least one of --image, --repo, --sbom, or --binary", "", false)
+	}
+	if !hasRepo && (maxDepthSet || len(manifestFlags) > 0 || len(excludeFlags) > 0) {
+		return failPush(ExitInvalidArgs, "invalid_args", "--max-depth, --manifest, and --exclude require --repo", "", false)
+	}
+	var normManifests []string
+	for _, m := range manifestFlags {
+		clean, merr := normalizeManifestRelPath(m)
+		if merr != nil {
+			return failPush(ExitInvalidArgs, "invalid_args", merr.Error(), "", false)
+		}
+		normManifests = append(normManifests, clean)
+	}
+	var normExcludes []string
+	for _, ex := range excludeFlags {
+		clean, xerr := normalizeExcludeGlob(ex)
+		if xerr != nil {
+			return failPush(ExitInvalidArgs, "invalid_args", xerr.Error(), "", false)
+		}
+		normExcludes = append(normExcludes, clean)
+	}
+	repoOpts := repoProjectOptions{
+		MaxDepth:  maxDepth,
+		Manifests: normManifests,
+		Excludes:  normExcludes,
 	}
 
 	neutralSalt, _ := lookupEnv(env, "PATKP_NEUTRAL_SALT")
-	extKey, dispName, err := buildPushIdentity(name, neutralLabels, neutralSalt)
+	var dispName string
+	extKey, dispName, err = buildPushIdentity(name, neutralLabels, neutralSalt)
 	if err != nil {
-		fmt.Fprintf(errOut, "push: %v\n", err)
-		return 2
+		return failPush(ExitInvalidArgs, "invalid_args", err.Error(), "", false)
 	}
 
 	explicitSeq, err := parseDeployTS(deployTSRaw)
 	if err != nil {
-		fmt.Fprintf(errOut, "push: %v\n", err)
-		return 2
+		return failPush(ExitInvalidArgs, "invalid_args", err.Error(), "", false)
 	}
 	origin, err := validateIngestOrigin(originURL)
 	if err != nil {
-		fmt.Fprintf(errOut, "push: %v\n", err)
-		return 2
+		return failPush(ExitInvalidArgs, "invalid_args", err.Error(), "", false)
 	}
 
 	var apiKey string
@@ -2453,13 +3239,11 @@ func PushMain(ctx context.Context, args []string, out, errOut io.Writer, env Env
 	if !review {
 		apiKey, err = readIngestAPIKey(env)
 		if err != nil {
-			fmt.Fprintf(errOut, "push: %v\n", err)
-			return 2
+			return failPush(ExitInvalidArgs, "invalid_args", err.Error(), "", false)
 		}
 		client, err = newIngestClient(caFile)
 		if err != nil {
-			fmt.Fprintf(errOut, "push: %v\n", err)
-			return 2
+			return failPush(ExitInvalidArgs, "invalid_args", err.Error(), "", false)
 		}
 	}
 
@@ -2469,16 +3253,14 @@ func PushMain(ctx context.Context, args []string, out, errOut io.Writer, env Env
 	}
 	repoCfg, err := loadRepoPatkpConfig(patkpCfgDir)
 	if err != nil {
-		fmt.Fprintf(errOut, "push: %v\n", err)
-		return 2
+		return failPush(ExitInvalidArgs, "invalid_args", err.Error(), "", false)
 	}
 	var privatePatterns []string
 	privatePatterns = append(privatePatterns, repoCfg.PrivatePatterns...)
 	for _, p := range privateFlags {
 		clean, ok := normalizePrivatePattern(p)
 		if !ok {
-			fmt.Fprintln(errOut, "push: invalid --private pattern")
-			return 2
+			return failPush(ExitInvalidArgs, "invalid_args", "invalid --private pattern", "", false)
 		}
 		privatePatterns = append(privatePatterns, clean)
 	}
@@ -2495,59 +3277,60 @@ func PushMain(ctx context.Context, args []string, out, errOut io.Writer, env Env
 		opts.Platform = strings.TrimSpace(platform)
 		res, ierr := container.ScanOCIImage(ctx, strings.TrimSpace(imageRef), opts)
 		if ierr != nil {
-			fmt.Fprintf(errOut, "push: %s\n", describeIngestError(classifyContainerErr(ierr), ingestErrTargeted))
-			return 1
+			cerr := classifyContainerErr(ierr)
+			code, ec, retryable := classifyExitCode(cerr)
+			return failPush(code, ec, describeIngestError(cerr, ingestErrTargeted), receiptSafeErrorMessage(cerr, ingestErrTargeted), retryable)
 		}
 		ip, perr := Project(res.CycloneDX, "cyclonedx", Rules{Private: privatePatterns})
 		if perr != nil {
-			fmt.Fprintf(errOut, "push: %v\n", perr)
-			return 1
+			code, ec, retryable := classifyExitCode(perr)
+			return failPush(code, ec, perr.Error(), receiptSafeErrorMessage(perr, ingestErrTargeted), retryable)
 		}
 		parts = append(parts, ip)
 	}
 	if hasRepo {
-		rp, rerr := projectRepoDirChecked(ctx, repoDir, privatePatterns, ciMode, !review && !allowEmpty)
+		rp, rerr := projectRepoDirWithOptions(ctx, repoDir, privatePatterns, ciMode, !review && !allowEmpty, repoOpts)
 		if rerr != nil {
 			if errors.Is(rerr, errEmpty) {
-				fmt.Fprintln(errOut, "push: repository SBOM lists no package of a covered ecosystem, as a failed generator's stub would; nothing sent (--allow-empty sends an empty inventory)")
-				return 2
+				return failPush(ExitInvalidArgs, "empty_inventory", "repository SBOM lists no package of a covered ecosystem, as a failed generator's stub would; nothing sent (--allow-empty sends an empty inventory)", "", false)
 			}
-			fmt.Fprintf(errOut, "push: %s\n", describeIngestError(rerr, ingestErrTargeted))
-			return 1
+			code, ec, retryable := classifyExitCode(rerr)
+			return failPush(code, ec, describeIngestError(rerr, ingestErrTargeted), receiptSafeErrorMessage(rerr, ingestErrTargeted), retryable)
 		}
 		if !review && rp.Packages == 0 && !allowEmpty {
-			fmt.Fprintln(errOut, "push: --repo lists no package of a covered ecosystem; nothing sent (--allow-empty sends an empty inventory)")
-			return 2
+			return failPush(ExitInvalidArgs, "empty_inventory", "--repo lists no package of a covered ecosystem; nothing sent (--allow-empty sends an empty inventory)", "", false)
 		}
 		parts = append(parts, rp)
 	}
 	if hasSBOM {
 		sp, serr := projectSBOMFile(ctx, sbomFile, repoDir, privatePatterns, ciMode)
 		if serr != nil {
-			fmt.Fprintf(errOut, "push: %s\n", describeIngestError(serr, ingestErrTargeted))
-			return 1
+			code, ec, retryable := classifyExitCode(serr)
+			return failPush(code, ec, describeIngestError(serr, ingestErrTargeted), receiptSafeErrorMessage(serr, ingestErrTargeted), retryable)
 		}
 		if !review && sp.Packages == 0 && !allowEmpty {
-			fmt.Fprintln(errOut, "push: --sbom lists no package of a covered ecosystem, as a failed generator's stub would; nothing sent (--allow-empty sends an empty inventory)")
-			return 2
+			return failPush(ExitInvalidArgs, "empty_inventory", "--sbom lists no package of a covered ecosystem, as a failed generator's stub would; nothing sent (--allow-empty sends an empty inventory)", "", false)
 		}
 		parts = append(parts, sp)
 	}
-	merged := mergeIngestProjections(parts...)
-	if !review {
-		if merged.Packages == 0 && !allowEmpty {
-			fmt.Fprintln(errOut, "push: input lists no package of a covered ecosystem, as a failed generator's stub would; nothing sent (--allow-empty sends an empty inventory)")
-			return 2
+	if hasBinary {
+		bp, berr := projectBinaryFile(ctx, binaryFile, repoDir, privatePatterns, ciMode)
+		if berr != nil {
+			code, ec, retryable := classifyExitCode(berr)
+			return failPush(code, ec, describeIngestError(berr, ingestErrTargeted), receiptSafeErrorMessage(berr, ingestErrTargeted), retryable)
 		}
-		if herr := checkHeldPolicy(merged, keepLocalHeld, strictHeld, ciMode, 0); herr != nil {
-			fmt.Fprintf(errOut, "push: %v\n", herr)
-			return 2
+		if !review && bp.Packages == 0 && !allowEmpty {
+			return failPush(ExitInvalidArgs, "empty_inventory", "--binary lists no package of a covered ecosystem; nothing sent (--allow-empty sends an empty inventory)", "", false)
 		}
+		parts = append(parts, bp)
 	}
+	merged := mergeIngestProjections(parts...)
+	compCounts = countReceiptComponents(merged)
+	invDigest = computeInventoryDigest(merged.Rows)
 
-	var coverageScope, workloadClass, covers string
+	var workloadClass, covers string
 	switch {
-	case hasImage && (hasRepo || hasSBOM):
+	case hasImage && (hasRepo || hasSBOM || hasBinary):
 		coverageScope = "combined"
 		workloadClass = "repo"
 		covers = "image"
@@ -2558,22 +3341,39 @@ func PushMain(ctx context.Context, args []string, out, errOut io.Writer, env Env
 	default:
 		coverageScope = "app_only"
 		workloadClass = "repo"
-		if hasRepo {
+		switch {
+		case hasBinary && !hasRepo && !hasSBOM:
+			covers = "binary"
+		case hasRepo:
 			covers = "requirement"
-		} else {
+		case hasBinary:
+			covers = "binary"
+		default:
 			covers = "other"
 		}
 	}
+
+	if !review {
+		if merged.Packages == 0 && !allowEmpty {
+			return failPush(ExitInvalidArgs, "empty_inventory", "input lists no package of a covered ecosystem, as a failed generator's stub would; nothing sent (--allow-empty sends an empty inventory)", "", false)
+		}
+		if herr := checkHeldPolicy(merged, keepLocalHeld, strictHeld, ciMode, 0); herr != nil {
+			return failPush(ExitPrivacyViolation, "privacy_policy_violation", herr.Error(), receiptSafeErrorMessage(herr, ingestErrTargeted), false)
+		}
+	}
+
 	placement, err := buildIngestPlacement(envName, exposure, covers)
 	if err != nil {
-		fmt.Fprintf(errOut, "push: %v\n", err)
-		return 2
+		return failPush(ExitInvalidArgs, "invalid_args", err.Error(), "", false)
 	}
 
 	at := now().UTC().Truncate(time.Microsecond)
-	seq := explicitSeq
+	seq = explicitSeq
 	if seq <= 0 {
 		seq = at.UnixMilli()
+	}
+	if runID == "" {
+		runID = newRun()
 	}
 	hdr := ingestBody{
 		ExternalKey:    extKey,
@@ -2584,47 +3384,77 @@ func PushMain(ctx context.Context, args []string, out, errOut io.Writer, env Env
 		IngestMode:     "targeted",
 		ChangeReported: true,
 		Placement:      placement,
-		Run:            newRun(),
+		Run:            runID,
 		Sequence:       seq,
 		Collected:      at.Format(time.RFC3339Nano),
 	}
 	bodies, err := encodeIngestBodies(hdr, merged)
 	if err != nil {
-		fmt.Fprintf(errOut, "push: %v\n", err)
-		return 1
+		code, ec, retryable := classifyExitCode(err)
+		return failPush(code, ec, err.Error(), "", retryable)
 	}
 
 	if review {
-		fmt.Fprintln(out, "Review only: nothing will be sent.")
-		label := dispName
-		if neutralLabels {
-			label = extKey
+		if outputFmt != "json" {
+			fmt.Fprintln(out, "Review only: nothing will be sent.")
+			label := dispName
+			if neutralLabels {
+				label = extKey
+			}
+			renderIngestReview(out, label, hdr, merged, bodies, full)
 		}
-		renderIngestReview(out, label, hdr, merged, bodies, full)
-		return 0
+		return emitReceipt(out, errOut, outputFmt, receiptPath, Receipt{
+			Schema:          ReceiptSchemaVersion,
+			Command:         "push",
+			Status:          "reviewed",
+			RunID:           runID,
+			Sequence:        seq,
+			Target:          extKey,
+			Components:      compCounts,
+			Coverage:        coverageScope,
+			InventoryDigest: invDigest,
+			Retryable:       false,
+			ExitCode:        ExitSuccess,
+		})
 	}
 
-	if err := postIngestRun(ctx, client, origin, apiKey, bodies, ciMode); err != nil {
-		fmt.Fprintf(errOut, "push: %s\n", describeIngestError(err, ingestErrTargeted))
-		return 1
+	ingestStatus, err := postIngestRunWithStatus(ctx, client, origin, apiKey, bodies, ciMode)
+	if err != nil {
+		code, ec, retryable := classifyExitCode(err)
+		return failPush(code, ec, describeIngestError(err, ingestErrTargeted), receiptSafeErrorMessage(err, ingestErrTargeted), retryable)
 	}
-	if ciMode {
-		fmt.Fprintf(out, "push: uploaded %d package(s) (%d omitted)\n", len(merged.Rows), merged.Omitted)
-	} else {
-		label := dispName
-		if neutralLabels {
-			label = extKey
+	if outputFmt != "json" {
+		if ciMode {
+			fmt.Fprintf(out, "push: uploaded %d package(s) (%d omitted)\n", len(merged.Rows), merged.Omitted)
+		} else {
+			label := dispName
+			if neutralLabels {
+				label = extKey
+			}
+			fmt.Fprintf(out, "Uploaded %d package(s) (%d omitted) for %s.\n", len(merged.Rows), merged.Omitted, label)
 		}
-		fmt.Fprintf(out, "Uploaded %d package(s) (%d omitted) for %s.\n", len(merged.Rows), merged.Omitted, label)
 	}
-	return 0
+	return emitReceipt(out, errOut, outputFmt, receiptPath, Receipt{
+		Schema:          ReceiptSchemaVersion,
+		Command:         "push",
+		Status:          "ok",
+		IngestStatus:    ingestStatus,
+		RunID:           runID,
+		Sequence:        seq,
+		Target:          extKey,
+		Components:      compCounts,
+		Coverage:        coverageScope,
+		InventoryDigest: invDigest,
+		Retryable:       false,
+		ExitCode:        ExitSuccess,
+	})
 }
 
 func writePushHelp(w io.Writer) {
-	fmt.Fprint(w, `patkp push - push a repo, OCI image, or SBOM inventory from CI using PATKP_API_KEY
+	fmt.Fprint(w, `patkp push - push a repo, OCI image, Go binary, or SBOM inventory from CI using PATKP_API_KEY
 
 Usage:
-  patkp push --name LABEL [--image REF] [--platform OS/ARCH] [--repo DIR] [--sbom FILE] [--deploy-ts MS|RFC3339] [--ci]
+  patkp push --name LABEL [--image REF] [--platform OS/ARCH] [--repo DIR] [--sbom FILE] [--binary FILE] [--deploy-ts MS|RFC3339] [--ci]
 
 Environment:
   PATKP_API_KEY         Project or source API key (pk_ing_...); fallback: PATCHKEEP_API_KEY
@@ -2635,7 +3465,11 @@ Flags:
   --image REF             Remote OCI image reference to scan (e.g. ghcr.io/org/app@sha256:...)
   --platform OS/ARCH      Target OCI image platform (e.g. linux/amd64)
   --repo DIR              Local repository directory to scan for lockfiles
+  --max-depth N           Maximum directory depth for non-Git --repo walk (default 16)
+  --manifest PATH         Explicit manifest path relative to --repo, bypassing full-tree walk (repeatable)
+  --exclude GLOB          Path glob relative to --repo to skip during discovery (repeatable)
   --sbom FILE             CycloneDX or SPDX JSON SBOM file
+  --binary FILE           Compiled Go binary (extracts exact Go stdlib version and linked modules)
   --deploy-ts MS|RFC3339  Deploy-start timestamp in Unix ms or RFC3339
   --neutral-labels        Deterministically hash source key and display name client-side
   --env VALUE             Placement environment (production, staging, development, build, other)
@@ -2647,7 +3481,41 @@ Flags:
   --review                Preview locally without sending (refused with --ci)
   --full                  With --review, print outgoing JSON payloads byte-for-byte
   --ci                    CI mode: counts-only logs and bounded retries
+  --output FORMAT         Output format: text or json (default text)
+  --receipt FILE          Atomically write a machine-readable JSON receipt (mode 0600)
+  --run-id UUID           Explicit run UUID for idempotent retries
   --url ORIGIN            Inbound HTTPS origin (default https://inbound.patkp.com)
   --ca FILE               Optional PEM CA bundle for Inbound
+`+exitCodesHelpText)
+}
+
+// TimestampMain implements `patkp timestamp`.
+func TimestampMain(args []string, out, errOut io.Writer) int {
+	fs := flag.NewFlagSet("timestamp", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			writeTimestampHelp(out)
+			return 0
+		}
+		fmt.Fprintf(errOut, "timestamp: %v\n", usageError(errors.New("invalid flags; run 'patkp timestamp --help'"), err, args))
+		return 2
+	}
+	if fs.NArg() > 0 {
+		fmt.Fprintln(errOut, "timestamp: unexpected positional arguments; run 'patkp timestamp --help'")
+		return 2
+	}
+	fmt.Fprintf(out, "%d\n", now().UTC().UnixMilli())
+	return 0
+}
+
+func writeTimestampHelp(w io.Writer) {
+	fmt.Fprint(w, `patkp timestamp - print the current UTC Unix timestamp in milliseconds
+
+Usage:
+  patkp timestamp
+
+Prints the current UTC time as Unix milliseconds followed by a newline, suitable
+for passing to --deploy-ts on 'patkp push' and 'patkp k8s sync'.
 `)
 }

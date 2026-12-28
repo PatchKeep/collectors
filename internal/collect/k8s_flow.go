@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/PatchKeep/collectors/internal/container"
 	"github.com/PatchKeep/collectors/internal/k8s"
@@ -37,11 +39,15 @@ func classifyK8sErr(err error) error {
 }
 
 // OCIScanCache deduplicates remote OCI image scans by (imageRef, platform)
-// strictly within a single in-memory multi-target fan-out run.
+// strictly within a single in-memory multi-target fan-out run. Safe for
+// concurrent use across worker goroutines with singleflight deduplication.
 type OCIScanCache struct {
-	entries   map[string]ociCacheEntry
-	credCache *container.RegistryCredCache
-	Fetches   int
+	mu            sync.Mutex
+	entries       map[string]ociCacheEntry
+	inflight      map[string]*ociInFlight
+	inflightByRef map[string]*ociInFlight
+	credCache     *container.RegistryCredCache
+	Fetches       int
 }
 
 type ociCacheEntry struct {
@@ -49,12 +55,30 @@ type ociCacheEntry struct {
 	err error
 }
 
+type ociInFlight struct {
+	done chan struct{}
+	res  *container.Result
+	err  error
+}
+
 // NewOCIScanCache returns an empty in-run OCI scan cache.
 func NewOCIScanCache() *OCIScanCache {
 	return &OCIScanCache{
-		entries:   map[string]ociCacheEntry{},
-		credCache: container.NewRegistryCredCache(),
+		entries:       map[string]ociCacheEntry{},
+		inflight:      map[string]*ociInFlight{},
+		inflightByRef: map[string]*ociInFlight{},
+		credCache:     container.NewRegistryCredCache(),
 	}
+}
+
+// FetchCount returns the number of upstream OCI scans performed by this cache.
+func (c *OCIScanCache) FetchCount() int {
+	if c == nil {
+		return 0
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.Fetches
 }
 
 // InvalidateRegistry drops cached auth failures and cached credentials for
@@ -65,6 +89,8 @@ func (c *OCIScanCache) InvalidateRegistry(registry string) {
 	}
 	c.credCache.Delete(registry)
 	want := strings.ToLower(strings.TrimSpace(registry))
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	for k, e := range c.entries {
 		if e.err == nil || !errors.Is(e.err, container.ErrRegistryAuth) {
 			continue
@@ -76,23 +102,94 @@ func (c *OCIScanCache) InvalidateRegistry(registry string) {
 	}
 }
 
-// ScanOCI streams an OCI image once per unique (imageRef, platform) in the cache.
+// ScanOCI streams an OCI image once per unique (imageRef, platform) in the cache,
+// coalescing concurrent callers via singleflight and aliasing proven single-arch
+// manifests across explicit-platform and deferred-platform lookups.
 func (c *OCIScanCache) ScanOCI(ctx context.Context, imageRef string, opts container.Options) (*container.Result, error) {
-	key := imageRef + "\x00" + strings.ToLower(strings.TrimSpace(opts.Platform))
-	if c != nil {
+	if c == nil {
+		return container.ScanOCIImage(ctx, imageRef, opts)
+	}
+	key := imageRef + "\x00" + strings.ToLower(strings.TrimSpace(opts.Platform)) + "\x00" + strconv.FormatBool(opts.RequireExplicitMultiArch)
+	waitedRef := false
+	for {
+		c.mu.Lock()
 		if e, ok := c.entries[key]; ok {
+			c.mu.Unlock()
 			return e.res, e.err
+		}
+		if call, ok := c.inflight[key]; ok {
+			c.mu.Unlock()
+			select {
+			case <-call.done:
+				return call.res, call.err
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		// If another goroutine is already scanning the same imageRef (e.g., running
+		// target with explicit platform alongside an inactive target with deferred
+		// platform), wait once for it so a single-arch manifest is never fetched twice.
+		if !waitedRef {
+			if refCall, ok := c.inflightByRef[imageRef]; ok {
+				c.mu.Unlock()
+				waitedRef = true
+				select {
+				case <-refCall.done:
+					continue
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+			}
+		}
+		call := &ociInFlight{done: make(chan struct{})}
+		if c.inflight == nil {
+			c.inflight = map[string]*ociInFlight{}
+		}
+		if c.inflightByRef == nil {
+			c.inflightByRef = map[string]*ociInFlight{}
+		}
+		c.inflight[key] = call
+		if _, exists := c.inflightByRef[imageRef]; !exists {
+			c.inflightByRef[imageRef] = call
 		}
 		if opts.CredCache == nil {
 			opts.CredCache = c.credCache
 		}
-	}
-	res, err := container.ScanOCIImage(ctx, imageRef, opts)
-	if c != nil {
+		c.mu.Unlock()
+
+		res, err := container.ScanOCIImage(ctx, imageRef, opts)
+
+		c.mu.Lock()
+		call.res = res
+		call.err = err
+		close(call.done)
+		delete(c.inflight, key)
+		if c.inflightByRef[imageRef] == call {
+			delete(c.inflightByRef, imageRef)
+		}
 		c.Fetches++
-		c.entries[key] = ociCacheEntry{res: res, err: err}
+		if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+			if c.entries == nil {
+				c.entries = map[string]ociCacheEntry{}
+			}
+			entry := ociCacheEntry{res: res, err: err}
+			c.entries[key] = entry
+			if err == nil && res != nil && res.Platform != "" {
+				plat := strings.ToLower(strings.TrimSpace(res.Platform))
+				c.entries[imageRef+"\x00"+plat+"\x00false"] = entry
+				c.entries[imageRef+"\x00"+plat+"\x00true"] = entry
+				// When the resolved manifest digest equals the pinned ref digest,
+				// the ref is a single-arch manifest (not a multi-arch index), so
+				// deferred-platform lookups can safely reuse this exact result.
+				if res.Digest != "" && strings.HasSuffix(strings.ToLower(imageRef), "@"+strings.ToLower(res.Digest)) {
+					c.entries[imageRef+"\x00\x00false"] = entry
+					c.entries[imageRef+"\x00\x00true"] = entry
+				}
+			}
+		}
+		c.mu.Unlock()
+		return res, err
 	}
-	return res, err
 }
 
 func scanK8sTarget(ctx context.Context, tgt k8s.Target, cache *OCIScanCache) (*container.Result, error) {
