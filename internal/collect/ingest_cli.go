@@ -1762,6 +1762,7 @@ Usage:
   patkp k8s sync --all-namespaces [--prune-missing] [--ci]
   patkp k8s sync --namespace NS [--prune-missing] [--ci]
   patkp k8s sync --namespace NS --workload KIND/NAME [--container NAME] [--repo DIR] [--sbom FILE] [--binary FILE] [--deploy-ts MS|RFC3339] [--ci]
+  patkp k8s sync --manifest patchkeep.yaml [--concurrency N] [--deploy-ts MS|RFC3339] [--ci]
 
 Environment:
   PATKP_API_KEY         Project or source API key (pk_ing_...); fallback: PATCHKEEP_API_KEY
@@ -1784,7 +1785,8 @@ Flags:
   --cluster-id ID               Stable cluster identifier (defaults to kube-system namespace UID)
   --repo DIR                    Combine application lockfiles from a local repository (--workload only)
   --max-depth N                 Maximum directory depth for non-Git --repo walk (default 16)
-  --manifest PATH               Explicit manifest path relative to --repo, bypassing full-tree walk (repeatable)
+  --manifest PATH               Batch K8s sync manifest YAML/JSON (standalone) or explicit --repo manifest path (repeatable with --repo)
+  --concurrency N               Bounded parallel workers for batch --manifest sync (1-16, default 4)
   --exclude GLOB                Path glob relative to --repo to skip during discovery (repeatable)
   --sbom FILE                   Combine a CycloneDX or SPDX SBOM file (--workload only)
   --binary FILE                 Combine a compiled Go binary for exact stdlib and linked modules (--workload only)
@@ -1922,6 +1924,7 @@ func runK8sSync(ctx context.Context, args []string, out, errOut io.Writer, env E
 		outputRaw             string
 		receiptPath           string
 		runIDRaw              string
+		concurrency           int
 		originURL             string
 		caFile                string
 	)
@@ -1962,6 +1965,7 @@ func runK8sSync(ctx context.Context, args []string, out, errOut io.Writer, env E
 	fs.StringVar(&outputRaw, "output", "text", "")
 	fs.StringVar(&receiptPath, "receipt", "", "")
 	fs.StringVar(&runIDRaw, "run-id", "", "")
+	fs.IntVar(&concurrency, "concurrency", defaultBatchConcurrency, "")
 	fs.StringVar(&originURL, "url", defaultIngestOrigin, "")
 	fs.StringVar(&caFile, "ca", "", "")
 
@@ -2014,21 +2018,23 @@ func runK8sSync(ctx context.Context, args []string, out, errOut io.Writer, env E
 		return failK8s(ExitInvalidArgs, "invalid_args", "--full requires --review", "", false)
 	}
 	if resolveTemplateTags && noResolveTemplateTags {
-		fmt.Fprintln(errOut, "k8s sync: --resolve-template-tags and --no-resolve-template-tags are mutually exclusive")
-		return 2
-	}
-	if includeSuspended && !includeCronJobs {
-		fmt.Fprintln(errOut, "k8s sync: --include-suspended requires --include-cronjobs")
-		return 2
+		return failK8s(ExitInvalidArgs, "invalid_args", "--resolve-template-tags and --no-resolve-template-tags are mutually exclusive", "", false)
 	}
 	maxDepthSet := false
+	concurrencySet := false
 	fs.Visit(func(f *flag.Flag) {
-		if f.Name == "max-depth" {
+		switch f.Name {
+		case "max-depth":
 			maxDepthSet = true
+		case "concurrency":
+			concurrencySet = true
 		}
 	})
 	if maxDepthSet && maxDepth <= 0 {
 		return failK8s(ExitInvalidArgs, "invalid_args", "--max-depth must be a positive integer", "", false)
+	}
+	if concurrencySet && (concurrency < 1 || concurrency > maxBatchConcurrency) {
+		return failK8s(ExitInvalidArgs, "invalid_args", fmt.Sprintf("--concurrency must be between 1 and %d", maxBatchConcurrency), "", false)
 	}
 	if ciMode && !strictHeld {
 		keepLocalHeld = true
@@ -2039,10 +2045,83 @@ func runK8sSync(ctx context.Context, args []string, out, errOut io.Writer, env E
 		return failK8s(ExitInvalidArgs, "invalid_args", "--container requires a nonblank name", "", false)
 	}
 	if strings.TrimSpace(platform) != "" && !validK8sPlatformFlag(platform) {
-		fmt.Fprintln(errOut, "k8s sync: invalid --platform (expected os/arch, e.g. linux/amd64)")
-		return 2
+		return failK8s(ExitInvalidArgs, "invalid_args", "invalid --platform (expected os/arch, e.g. linux/amd64)", "", false)
 	}
 	targeted := strings.TrimSpace(workload) != ""
+	batchManifestMode := len(manifestFlags) > 0 && strings.TrimSpace(repoDir) == ""
+	if batchManifestMode {
+		if len(manifestFlags) > 1 {
+			return failK8s(ExitInvalidArgs, "invalid_args", "batch --manifest accepts a single manifest file", "", false)
+		}
+		if targeted || allNamespaces || strings.TrimSpace(namespace) != "" || containerName != "" ||
+			strings.TrimSpace(sbomFile) != "" || strings.TrimSpace(binaryFile) != "" ||
+			pruneMissing || allowEmptyPrune || maxDepthSet || len(excludeFlags) > 0 ||
+			includeCronJobs || includeScaledZero || includeSuspended {
+			return failK8s(ExitInvalidArgs, "invalid_args", "--manifest cannot be combined with --workload, --all-namespaces, --namespace, --container, --sbom, --binary, --prune-missing, or fleet include flags", "", false)
+		}
+		explicitSeq, err := parseDeployTS(deployTSRaw)
+		if err != nil {
+			return failK8s(ExitInvalidArgs, "invalid_args", err.Error(), err.Error(), false)
+		}
+		origin, err := validateIngestOrigin(originURL)
+		if err != nil {
+			return failK8s(ExitInvalidArgs, "invalid_args", err.Error(), err.Error(), false)
+		}
+		var apiKey string
+		var client *http.Client
+		if !review {
+			apiKey, err = readIngestAPIKey(env)
+			if err != nil {
+				return failK8s(ExitInvalidArgs, "invalid_args", err.Error(), err.Error(), false)
+			}
+			client, err = newIngestClient(caFile)
+			if err != nil {
+				return failK8s(ExitInvalidArgs, "invalid_args", err.Error(), err.Error(), false)
+			}
+		}
+		var privatePatterns []string
+		for _, p := range privateFlags {
+			clean, ok := normalizePrivatePattern(p)
+			if !ok {
+				return failK8s(ExitInvalidArgs, "invalid_args", "invalid --private pattern", "", false)
+			}
+			privatePatterns = append(privatePatterns, clean)
+		}
+		if _, err := buildIngestPlacement(envName, exposure, "image"); err != nil {
+			return failK8s(ExitInvalidArgs, "invalid_args", err.Error(), err.Error(), false)
+		}
+		return runK8sSyncManifest(ctx, k8sBatchConfig{
+			manifestPath:        manifestFlags[0],
+			kubeCtx:             kubeCtx,
+			platform:            platform,
+			clusterID:           clusterID,
+			explicitSeq:         explicitSeq,
+			neutralLabels:       neutralLabels,
+			envName:             envName,
+			exposure:            exposure,
+			privatePatterns:     privatePatterns,
+			keepLocalHeld:       keepLocalHeld,
+			strictHeld:          strictHeld,
+			allowEmpty:          allowEmpty,
+			review:              review,
+			full:                full,
+			ciMode:              ciMode,
+			outputFmt:           outputFmt,
+			receiptPath:         receiptPath,
+			explicitRunID:       explicitRunID,
+			origin:              origin,
+			apiKey:              apiKey,
+			client:              client,
+			resolveTemplateTags: !noResolveTemplateTags,
+			concurrency:         concurrency,
+		}, out, errOut, env)
+	}
+	if concurrencySet {
+		return failK8s(ExitInvalidArgs, "invalid_args", "--concurrency requires batch --manifest", "", false)
+	}
+	if includeSuspended && !includeCronJobs {
+		return failK8s(ExitInvalidArgs, "invalid_args", "--include-suspended requires --include-cronjobs", "", false)
+	}
 	hasDiscoveryOpts := maxDepthSet || len(manifestFlags) > 0 || len(excludeFlags) > 0
 	if targeted {
 		if strings.TrimSpace(namespace) == "" {
