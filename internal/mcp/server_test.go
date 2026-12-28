@@ -243,7 +243,7 @@ func TestMCPFullLoopConfigPushPrivacyVerifyAndTriage(t *testing.T) {
 			w.WriteHeader(http.StatusAccepted)
 			_, _ = w.Write([]byte(`{"marker_id":"` + markerUUID + `","status":"received","review_url":"https://app.patkp.com/#/proj/suppressions/` + markerUUID + `"}`))
 		case "/v1/triage/markers/" + markerUUID + "/withdraw":
-			_, _ = w.Write([]byte(`{"status":"ok","marker_id":"` + markerUUID + `","state":"withdrawn"}`))
+			_, _ = w.Write([]byte(`{"status":"ok","marker_id":"` + markerUUID + `","state":"removed","version":3}`))
 		case "/v1/triage/actions/" + actRef + "/work-link":
 			_, _ = w.Write([]byte(`{"status":"ok","work_link":{"id":"c1b2c3d4-0000-4000-8000-000000000001","kind":"pr","url":"https://github.com/org/repo/pull/412","label":"PR #412","created_at":"2026-12-28T10:00:00Z"}}`))
 		default:
@@ -340,6 +340,15 @@ func TestMCPFullLoopConfigPushPrivacyVerifyAndTriage(t *testing.T) {
 			t.Fatalf("resp[%d] unexpected error result: %s", idx, string(b))
 		}
 	}
+	withdrawBytes, _ := json.Marshal(resps[7].Result)
+	var withdrawTR mcpToolResult
+	if err := json.Unmarshal(withdrawBytes, &withdrawTR); err != nil || len(withdrawTR.Content) == 0 {
+		t.Fatalf("triage_withdraw result decode failed: %s", string(withdrawBytes))
+	}
+	var wResp agentwire.TriageWithdrawResponse
+	if err := agentwire.DecodeStrict([]byte(withdrawTR.Content[0].Text), &wResp); err != nil || wResp.Version != 3 || wResp.State != "removed" {
+		t.Fatalf("triage_withdraw strict decode failed: %+v (%v) text=%s", wResp, err, withdrawTR.Content[0].Text)
+	}
 
 	// Verify ZERO secrets or package names in stderr!
 	if strings.Contains(stderr, apiKey) || strings.Contains(stderr, "@acme/internal") || strings.Contains(stderr, "lodash") {
@@ -358,5 +367,91 @@ func TestMCPNoInternalIDsInToolDefinitionsOrHelp(t *testing.T) {
 	writeMCPHelp(&helpBuf)
 	if m := forbiddenRe.FindString(helpBuf.String()); m != "" {
 		t.Errorf("mcp help leaked internal ID %q", m)
+	}
+}
+
+func TestMCPNotificationsTransientKeySelfFallbackSourceVerifyAndOversizedFrame(t *testing.T) {
+	apiKey := testAPIKey(0xD3)
+	env := testEnv(map[string]string{"PATKP_API_KEY": apiKey})
+	const srcUUID = "a1b2c3d4-0000-4000-8000-000000000088"
+	const runUUID = "550e8400-e29b-41d4-a716-446655440088"
+
+	// 1. Transient KeySelf + IngestCheck 503 is NOT permanently cached; second tools/list retries and succeeds,
+	//    and source-scoped summary:read exposes + runs patchkeep_verify_run via claim fallback.
+	var keySelfCalls atomic.Int32
+	var claimCalled atomic.Bool
+	srvHTTP := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/key/self":
+			if keySelfCalls.Add(1) == 1 {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_, _ = w.Write([]byte(`{"status":"unavailable"}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"schema":"patchkeep.key_self.v1","status":"ok","key_prefix":"pk_api_src","scope_kind":"source","target_source_id":"` + srcUUID + `","grants":["summary:read"]}`))
+		case "/v1/ingest/check":
+			w.WriteHeader(http.StatusServiceUnavailable)
+		case "/v1/alerts/sources/" + srcUUID + "/claims/" + runUUID:
+			claimCalled.Store(true)
+			_, _ = w.Write([]byte(`{
+				"schema":"patchkeep.claim.v1","claim_id":"` + runUUID + `","source_id":"` + srcUUID + `",
+				"sequence":100,"state":"ready","committed_at":"2026-12-28T10:00:00Z","evaluated_at":"2026-12-28T10:00:05Z",
+				"retry_after_seconds":0,"summary":{"urgent":0,"exploited":0,"malware":0,"open":0,"unverified":0,"waiting":0},
+				"freshness":{"feeds_healthy":true,"partial_gap":false,"waiting_groups":0},"console_url":"https://app.patkp.com/source/` + srcUUID + `"
+			}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srvHTTP.Close()
+	ca := writeServerCA(t, srvHTTP)
+
+	srv := NewServer(env, Options{
+		APIOrigin:    srvHTTP.URL,
+		IngestOrigin: srvHTTP.URL,
+		AlertOrigin:  srvHTTP.URL,
+		CAFile:       ca,
+		Version:      "v0.1-test",
+	}, nil)
+
+	// Notification initialize (no id) -> no response; explicit "id": null ping -> MUST receive response!
+	// Oversized frame (> 1 MiB) -> emits JSON-RPC -32700 and continues serving subsequent frames!
+	oversized := `{"jsonrpc":"2.0","id":99,"method":"ping","params":"` + strings.Repeat("a", maxRPCMessageBytes+128) + `"}`
+	resps, _ := runRPC(t, srv,
+		`{"jsonrpc":"2.0","method":"initialize","params":{"protocolVersion":"2024-11-05"}}`,
+		`{"jsonrpc":"2.0","id":null,"method":"ping"}`,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"patchkeep_verify_run","arguments":{"run_id":"`+runUUID+`"}}}`,
+		oversized,
+		`{"jsonrpc":"2.0","id":3,"method":"ping"}`,
+	)
+
+	// Expected 5 responses: id=null ping, id=1 tools/list, id=2 verify_run, -32700 oversized, id=3 ping.
+	// (Notification initialize produced 0 responses.)
+	if len(resps) != 5 {
+		t.Fatalf("got %d responses, want 5: %+v", len(resps), resps)
+	}
+	if string(resps[0].ID) != "null" || resps[0].Error != nil {
+		t.Fatalf("explicit id:null ping did not receive valid response: %+v", resps[0])
+	}
+	// First call was initialize (transient 503), so tools/list retried KeySelf and succeeded with source-scoped summary:read!
+	tools := toolNamesFromListResp(t, resps[1])
+	want := []string{"patchkeep_auth_check", "patchkeep_scan_preview", "patchkeep_verify_run"}
+	if strings.Join(tools, ",") != strings.Join(want, ",") {
+		t.Fatalf("source-scoped summary:read tools mismatch:\ngot:  %v\nwant: %v", tools, want)
+	}
+	// patchkeep_verify_run succeeded via claim fallback!
+	vb, _ := json.Marshal(resps[2].Result)
+	var tr mcpToolResult
+	if err := json.Unmarshal(vb, &tr); err != nil || tr.IsError || !claimCalled.Load() {
+		t.Fatalf("source-scoped summary:read verify_run failed: tr=%+v claimCalled=%v", tr, claimCalled.Load())
+	}
+	// Oversized frame emitted JSON-RPC -32700 without crashing the loop, and id=3 ping succeeded after it!
+	if resps[3].Error == nil || resps[3].Error.Code != -32700 {
+		t.Fatalf("oversized frame expected -32700 error, got: %+v", resps[3])
+	}
+	if string(resps[4].ID) != "3" || resps[4].Error != nil {
+		t.Fatalf("post-oversized ping failed: %+v", resps[4])
 	}
 }

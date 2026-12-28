@@ -2156,10 +2156,12 @@ func runK8sSync(ctx context.Context, args []string, out, errOut io.Writer, env E
 					return failK8s(code, ec, aerr.Error(), aerr.Error(), retryable)
 				}
 				verifyPlan, aerr = PreflightVerify(ctx, apiClient, VerifyOptions{
-					Action:       strings.TrimSpace(verifyAction),
-					Timeout:      timeout,
-					FailOn:       failOn,
-					AllowPartial: allowPartial,
+					Action:              strings.TrimSpace(verifyAction),
+					Timeout:             timeout,
+					FailOn:              failOn,
+					AllowPartial:        allowPartial,
+					RequireIngestWrite:  true,
+					RequireProjectScope: true,
 				})
 				if aerr != nil {
 					code, ec, retryable := classifyExitCode(aerr)
@@ -2308,10 +2310,13 @@ func runK8sSync(ctx context.Context, args []string, out, errOut io.Writer, env E
 				return failK8s(code, ec, aerr.Error(), aerr.Error(), retryable)
 			}
 			verifyPlan, aerr = PreflightVerify(ctx, apiClient, VerifyOptions{
-				Action:       strings.TrimSpace(verifyAction),
-				Timeout:      timeout,
-				FailOn:       failOn,
-				AllowPartial: allowPartial,
+				Action:              strings.TrimSpace(verifyAction),
+				Timeout:             timeout,
+				FailOn:              failOn,
+				AllowPartial:        allowPartial,
+				RequireIngestWrite:  true,
+				RequireIngestPrune:  pruneMissing,
+				RequireProjectScope: !targeted || pruneMissing,
 			})
 			if aerr != nil {
 				code, ec, retryable := classifyExitCode(aerr)
@@ -2645,6 +2650,10 @@ func runK8sSync(ctx context.Context, args []string, out, errOut io.Writer, env E
 			groupOrder = append(groupOrder, extKey)
 		}
 		g.targets = append(g.targets, indexedTarget{idx: i, tgt: tgt})
+	}
+
+	if wait && !review && len(groupOrder) > 1 && verifyPlan.KeySelf != nil && verifyPlan.KeySelf.ScopeKind != "project" {
+		return failK8s(ExitAuthzFailure, "forbidden", "multi-target k8s sync --wait requires a project-scoped API key", "", false)
 	}
 
 	if review && outputFmt != "json" {
@@ -3200,6 +3209,14 @@ func verifyTargetReceipts(ctx context.Context, cmd string, apiClient *APIClient,
 		failMsg   string
 		failRetry bool
 	)
+	timeout := baseOpts.Timeout
+	if timeout <= 0 {
+		timeout = 300 * time.Second
+	}
+	overallDeadline := baseOpts.Deadline
+	if overallDeadline.IsZero() {
+		overallDeadline = now().Add(timeout)
+	}
 	for i := range targets {
 		t := &targets[i]
 		if t.RunID == "" || (t.Status != "ok" && t.Status != "unresolved") {
@@ -3208,6 +3225,7 @@ func verifyTargetReceipts(ctx context.Context, cmd string, apiClient *APIClient,
 		vopts := baseOpts
 		vopts.RunID = t.RunID
 		vopts.ExternalKey = t.Target
+		vopts.Deadline = overallDeadline
 		outcome, err := ExecuteVerify(ctx, apiClient, plan, vopts)
 		if err != nil {
 			code, ec, retryable := classifyExitCode(err)
@@ -3503,10 +3521,11 @@ func PushMain(ctx context.Context, args []string, out, errOut io.Writer, env Env
 				return failPush(code, ec, aerr.Error(), aerr.Error(), retryable)
 			}
 			verifyPlan, aerr = PreflightVerify(ctx, apiClient, VerifyOptions{
-				Action:       strings.TrimSpace(verifyAction),
-				Timeout:      timeout,
-				FailOn:       failOn,
-				AllowPartial: allowPartial,
+				Action:             strings.TrimSpace(verifyAction),
+				Timeout:            timeout,
+				FailOn:             failOn,
+				AllowPartial:       allowPartial,
+				RequireIngestWrite: true,
 			})
 			if aerr != nil {
 				code, ec, retryable := classifyExitCode(aerr)

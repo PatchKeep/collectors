@@ -217,7 +217,7 @@
   },
   "internal/agentwire/wire.go": {
     "mode": "100644",
-    "sha256": "975a6a5c071a15b91e53d9fa622ab1ab5eb06921d22f309a6c7240c69acf5fd1"
+    "sha256": "a373f8fe9832c234d38da769ce362e3639f6b52f3d06485bdb0bc60ca8912a62"
   },
   "internal/agentwire/wire_test.go": {
     "mode": "100644",
@@ -229,11 +229,11 @@
   },
   "internal/collect/agent_cli.go": {
     "mode": "100644",
-    "sha256": "21b5c391fd7af47b624af599adf443f565c75a58649eeec4cc43a9113ae8b394"
+    "sha256": "1647dad00abcc2413a64360fedda1c638b658de67eb1032b40bda92c94546ed3"
   },
   "internal/collect/agent_cli_test.go": {
     "mode": "100644",
-    "sha256": "f34fff899d830db5de054f4f84de515e3776cb0155cc0a86f25c5e57d79a806e"
+    "sha256": "9900d2b43012664b716b6998027bcf018d59079299821979c7ed5c60464a5b5c"
   },
   "internal/collect/api_client.go": {
     "mode": "100644",
@@ -353,7 +353,7 @@
   },
   "internal/collect/ingest_cli.go": {
     "mode": "100644",
-    "sha256": "a87096cce51b8a385d45f4bdc6c671285e290fb6197169c33a06d97c5c09e425"
+    "sha256": "d44edd846c1bbe2484da28e4518d4b6c747b97a5a6423320abe65138cda0afaa"
   },
   "internal/collect/ingest_cli_test.go": {
     "mode": "100644",
@@ -745,11 +745,11 @@
   },
   "internal/mcp/server.go": {
     "mode": "100644",
-    "sha256": "ccda70869e97c41ceeef23904b48565b450f9b5cee91c5d149d5a63f93466a2e"
+    "sha256": "5582fd991f279995c3c3845aef475823abd3928dce8ab63003bdb5863c7869f0"
   },
   "internal/mcp/server_test.go": {
     "mode": "100644",
-    "sha256": "cdae5deff564992c88bea5baca98375ad14ae3eb53a15bfb4ca5b11cf72de4a5"
+    "sha256": "3488dd44931225ba3087cb6a51b62e873f471a450bb9d4932600ccd17fbbd4df"
   },
   "internal/reportwire/placement.go": {
     "mode": "100644",

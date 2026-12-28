@@ -14,6 +14,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
 	"strings"
 	"sync"
 	"time"
@@ -171,19 +172,77 @@ type mcpToolResult struct {
 	IsError bool             `json:"isError,omitempty"`
 }
 
+// readBoundedLine reads one newline-delimited frame up to maxBytes using a
+// bounded bufio.Reader. Oversized frames are drained through the next newline
+// without unbounded allocation and reported via tooLong=true so the loop can
+// emit JSON-RPC -32700 and keep serving subsequent frames.
+func readBoundedLine(br *bufio.Reader, maxBytes int) ([]byte, bool, error) {
+	var buf []byte
+	tooLong := false
+	for {
+		chunk, err := br.ReadSlice('\n')
+		if errors.Is(err, bufio.ErrBufferFull) {
+			if !tooLong {
+				if len(buf)+len(chunk) > maxBytes {
+					tooLong = true
+					buf = nil
+				} else {
+					buf = append(buf, chunk...)
+				}
+			}
+			continue
+		}
+		if err != nil && !errors.Is(err, io.EOF) {
+			return nil, false, err
+		}
+		if !tooLong {
+			if len(buf)+len(chunk) > maxBytes {
+				tooLong = true
+				buf = nil
+			} else {
+				buf = append(buf, chunk...)
+			}
+		}
+		if errors.Is(err, io.EOF) {
+			if len(buf) == 0 && !tooLong {
+				return nil, false, io.EOF
+			}
+			return buf, tooLong, nil
+		}
+		return buf, tooLong, nil
+	}
+}
+
 // Serve processes newline-delimited JSON-RPC 2.0 requests from in until EOF or ctx cancellation.
 func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
-	scanner := bufio.NewScanner(in)
-	scanner.Buffer(make([]byte, 0, 64<<10), maxRPCMessageBytes)
+	br := bufio.NewReaderSize(in, 64<<10)
 
 	enc := json.NewEncoder(out)
 	enc.SetEscapeHTML(false)
 
-	for scanner.Scan() {
+	for {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		line := strings.TrimSpace(scanner.Text())
+		rawLine, tooLong, err := readBoundedLine(br, maxRPCMessageBytes)
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if tooLong {
+			resp := &rpcResponse{
+				JSONRPC: "2.0",
+				ID:      json.RawMessage("null"),
+				Error:   &rpcError{Code: -32700, Message: "request exceeds maximum frame size"},
+			}
+			if err := enc.Encode(resp); err != nil {
+				return err
+			}
+			continue
+		}
+		line := strings.TrimSpace(string(rawLine))
 		if line == "" {
 			continue
 		}
@@ -194,10 +253,6 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 			}
 		}
 	}
-	if err := scanner.Err(); err != nil {
-		return err
-	}
-	return nil
 }
 
 func (s *Server) handleLine(ctx context.Context, raw []byte) *rpcResponse {
@@ -221,7 +276,7 @@ func (s *Server) handleLine(ctx context.Context, raw []byte) *rpcResponse {
 		}
 	}
 
-	isNotification := len(req.ID) == 0 || string(req.ID) == "null"
+	isNotification := len(req.ID) == 0
 
 	switch req.Method {
 	case "notifications/initialized":
@@ -239,6 +294,9 @@ func (s *Server) handleLine(ctx context.Context, raw []byte) *rpcResponse {
 		s.mu.Lock()
 		s.initDone = true
 		s.mu.Unlock()
+		if isNotification {
+			return nil
+		}
 		return &rpcResponse{
 			JSONRPC: "2.0",
 			ID:      req.ID,
@@ -321,15 +379,39 @@ func (s *Server) probeKeySelf(ctx context.Context, force bool) (*agentwire.KeySe
 
 	ks, kerr := cli.KeySelf(ctx)
 	if kerr != nil {
-		fmt.Fprintln(s.errOut, "mcp: key introspection failed; exposing offline tools only")
+		var ae *collect.APIError
+		isPermAuth := errors.As(kerr, &ae) && ae.HTTPCode == http.StatusUnauthorized
+		if !isPermAuth {
+			if fb, fberr := cli.IngestCheck(ctx); fberr == nil && fb != nil {
+				ks, kerr = fb, nil
+			} else if fberr != nil {
+				var fae *collect.APIError
+				if errors.As(fberr, &fae) && fae.HTTPCode == http.StatusUnauthorized {
+					isPermAuth = true
+					kerr = fberr
+				}
+			}
+		}
+		if kerr != nil {
+			fmt.Fprintln(s.errOut, "mcp: key introspection failed; exposing offline tools only")
+			s.mu.Lock()
+			s.apiCli = cli
+			s.keySelf = nil
+			s.keyErr = kerr
+			// Cache permanently ONLY on permanent 401 auth failure; leave probed=false on
+			// transient 5xx/network failures so subsequent requests retry automatically.
+			s.probed = isPermAuth
+			s.mu.Unlock()
+			return nil, kerr
+		}
 	}
 	s.mu.Lock()
 	s.probed = true
 	s.apiCli = cli
 	s.keySelf = ks
-	s.keyErr = kerr
+	s.keyErr = nil
 	s.mu.Unlock()
-	return ks, kerr
+	return ks, nil
 }
 
 func (s *Server) getAPIClient() (*collect.APIClient, error) {
@@ -347,47 +429,36 @@ func (s *Server) getAPIClient() (*collect.APIClient, error) {
 	})
 }
 
-func (s *Server) requiredGrantForTool(name string) (grantsAny []agentwire.Grant, known bool) {
+func (s *Server) authorizeTool(name string, ks *agentwire.KeySelfResponse) (allowed bool, reqDesc string, known bool) {
 	switch name {
 	case "patchkeep_auth_check", "patchkeep_scan_preview":
-		return nil, true
+		return true, "", true
 	case "patchkeep_push":
-		return []agentwire.Grant{agentwire.GrantIngestWrite}, true
-	case "patchkeep_verify_run", "patchkeep_list_actions", "patchkeep_get_finding",
+		return ks != nil && ks.HasGrant(agentwire.GrantIngestWrite), string(agentwire.GrantIngestWrite), true
+	case "patchkeep_verify_run":
+		ok := ks != nil && (ks.HasGrant(agentwire.GrantRiskRead) ||
+			(ks.ScopeKind == "source" && ks.HasGrant(agentwire.GrantSummaryRead) && ks.TargetSourceID != nil && strings.TrimSpace(*ks.TargetSourceID) != ""))
+		return ok, "risk:read or source-scoped summary:read", true
+	case "patchkeep_list_actions", "patchkeep_get_finding",
 		"patchkeep_package_stops", "patchkeep_list_sources", "patchkeep_list_suppressions":
-		return []agentwire.Grant{agentwire.GrantRiskRead}, true
+		return ks != nil && ks.HasGrant(agentwire.GrantRiskRead), string(agentwire.GrantRiskRead), true
 	case "patchkeep_get_config":
-		return []agentwire.Grant{agentwire.GrantConfigRead}, true
+		return ks != nil && ks.HasGrant(agentwire.GrantConfigRead), string(agentwire.GrantConfigRead), true
 	case "patchkeep_triage_mark", "patchkeep_triage_escalate", "patchkeep_triage_work_link":
-		return []agentwire.Grant{agentwire.GrantTriagePropose, agentwire.GrantTriageMark}, true
+		ok := ks != nil && (ks.HasGrant(agentwire.GrantTriagePropose) || ks.HasGrant(agentwire.GrantTriageMark))
+		return ok, "triage:propose or triage:mark", true
 	case "patchkeep_triage_withdraw":
-		return []agentwire.Grant{agentwire.GrantTriageMark}, true
+		return ks != nil && ks.HasGrant(agentwire.GrantTriageMark), string(agentwire.GrantTriageMark), true
 	default:
-		return nil, false
+		return false, "", false
 	}
-}
-
-func hasAnyGrant(ks *agentwire.KeySelfResponse, required []agentwire.Grant) bool {
-	if len(required) == 0 {
-		return true
-	}
-	if ks == nil {
-		return false
-	}
-	for _, g := range required {
-		if ks.HasGrant(g) {
-			return true
-		}
-	}
-	return false
 }
 
 func (s *Server) visibleTools(ks *agentwire.KeySelfResponse) []mcpToolDef {
 	all := allToolDefinitions()
 	out := make([]mcpToolDef, 0, len(all))
 	for _, td := range all {
-		req, _ := s.requiredGrantForTool(td.Name)
-		if hasAnyGrant(ks, req) {
+		if ok, _, _ := s.authorizeTool(td.Name, ks); ok {
 			out = append(out, td)
 		}
 	}
@@ -427,7 +498,7 @@ func (s *Server) handleToolCall(ctx context.Context, id json.RawMessage, rawPara
 			Error:   &rpcError{Code: -32602, Message: "invalid tools/call params"},
 		}
 	}
-	reqGrants, known := s.requiredGrantForTool(params.Name)
+	_, reqDesc, known := s.authorizeTool(params.Name, nil)
 	if !known {
 		return &rpcResponse{
 			JSONRPC: "2.0",
@@ -436,14 +507,10 @@ func (s *Server) handleToolCall(ctx context.Context, id json.RawMessage, rawPara
 		}
 	}
 
-	if len(reqGrants) > 0 {
+	if reqDesc != "" {
 		ks, _ := s.probeKeySelf(ctx, false)
-		if !hasAnyGrant(ks, reqGrants) {
-			names := make([]string, len(reqGrants))
-			for i, g := range reqGrants {
-				names[i] = string(g)
-			}
-			msg := fmt.Sprintf("tool %q refused: active API key lacks required grant (%s)", params.Name, strings.Join(names, " or "))
+		if ok, desc, _ := s.authorizeTool(params.Name, ks); !ok {
+			msg := fmt.Sprintf("tool %q refused: active API key lacks required grant (%s)", params.Name, desc)
 			return &rpcResponse{
 				JSONRPC: "2.0",
 				ID:      id,

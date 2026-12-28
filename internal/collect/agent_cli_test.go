@@ -577,6 +577,151 @@ func TestPushWaitPreflightRefusalAndVerification(t *testing.T) {
 	if code != ExitAuthzFailure {
 		t.Fatalf("k8s sync --wait preflight exit=%d want %d (stderr=%q)", code, ExitAuthzFailure, errOut.String())
 	}
+
+	// 4. risk:read-only key (missing ingest:write) on push --wait MUST fail fast pre-upload with exit 5 and 0 uploads!
+	var roIngestHits atomic.Int32
+	srvRiskOnly := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/v1/key/self" {
+			_, _ = w.Write([]byte(`{"schema":"patchkeep.key_self.v1","status":"ok","key_prefix":"pk_api_ro","scope_kind":"project","target_source_id":null,"grants":["risk:read"]}`))
+			return
+		}
+		if r.URL.Path == "/v1/ingest" {
+			roIngestHits.Add(1)
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srvRiskOnly.Close()
+
+	out.Reset()
+	errOut.Reset()
+	code = PushMain(context.Background(), []string{
+		"--name", "production/api", "--repo", repoDir, "--ci", "--wait",
+		"--url", srvRiskOnly.URL, "--api-url", srvRiskOnly.URL, "--ca", writeTestServerCA(t, srvRiskOnly), "--json",
+	}, &out, &errOut, env)
+	if code != ExitAuthzFailure || roIngestHits.Load() != 0 {
+		t.Fatalf("risk:read-only push --wait exit=%d uploads=%d want exit=%d uploads=0 (stderr=%q)", code, roIngestHits.Load(), ExitAuthzFailure, errOut.String())
+	}
+	if !strings.Contains(errOut.String(), "ingest:write") {
+		t.Fatalf("expected missing ingest:write error, got: %q", errOut.String())
+	}
+
+	// 5. Source-scoped ingest:write + summary:read key on multi-target fleet k8s sync --wait MUST fail pre-upload with exit 5!
+	srvSrcScoped := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/v1/key/self" {
+			_, _ = w.Write([]byte(`{"schema":"patchkeep.key_self.v1","status":"ok","key_prefix":"pk_api_ss","scope_kind":"source","target_source_id":"` + srcUUID + `","grants":["ingest:write","summary:read"]}`))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srvSrcScoped.Close()
+
+	out.Reset()
+	errOut.Reset()
+	code = K8sMain(context.Background(), []string{
+		"sync", "--namespace", "default", "--wait",
+		"--url", srvSrcScoped.URL, "--api-url", srvSrcScoped.URL, "--ca", writeTestServerCA(t, srvSrcScoped), "--json",
+	}, &out, &errOut, env)
+	if code != ExitAuthzFailure {
+		t.Fatalf("source-scoped fleet k8s sync --wait exit=%d want %d (stderr=%q)", code, ExitAuthzFailure, errOut.String())
+	}
+}
+
+func TestVerifyFinalClampedPollAndFailClosedStates(t *testing.T) {
+	withFastAPITests(t)
+
+	apiKey := testIngestAPIKey(0xC7)
+	env := testEnvMap(map[string]string{"PATKP_API_KEY": apiKey})
+	const runUUID = "550e8400-e29b-41d4-a716-446655440077"
+	const srcUUID = "a1b2c3d4-0000-4000-8000-000000000077"
+
+	// 1. Agent-API final clamped sleep poll: timeout=5s < retry_after=10s -> Poll 1 pending -> clamped sleep -> Poll 2 ready -> exit 0!
+	var polls atomic.Int32
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/v1/key/self" {
+			_, _ = w.Write([]byte(`{"schema":"patchkeep.key_self.v1","status":"ok","key_prefix":"pk_api_cl","scope_kind":"project","target_source_id":null,"grants":["risk:read"]}`))
+			return
+		}
+		if polls.Add(1) == 1 {
+			_, _ = w.Write([]byte(`{
+				"schema":"patchkeep.run_verification.v1","run_id":"` + runUUID + `","source_id":"` + srcUUID + `",
+				"external_key":"ci/v1/api","source_name":"api","sequence":100,"state":"pending","verdict":"pending",
+				"committed_at":"2026-12-28T10:00:00Z","evaluated_at":null,"retry_after_seconds":10,
+				"evidence":{"feeds_healthy":true,"osv_ok":true,"partial_gap":false,"omitted_count":0,"coverage_scope":"app_only","evidence_level":null,"drop_flagged":false,"prev_component_count":10,"curr_component_count":10},
+				"summary":{"urgent":0,"exploited":0,"malware":0,"open":0,"unverified":0,"waiting":0},
+				"actions_resolved":[],"actions_still_open":[],"actions_introduced":[],"is_current_sequence":true,"console_url":"https://app.patkp.com/source/` + srcUUID + `"
+			}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{
+			"schema":"patchkeep.run_verification.v1","run_id":"` + runUUID + `","source_id":"` + srcUUID + `",
+			"external_key":"ci/v1/api","source_name":"api","sequence":100,"state":"ready","verdict":"verified_clean",
+			"committed_at":"2026-12-28T10:00:00Z","evaluated_at":"2026-12-28T10:00:05Z","retry_after_seconds":0,
+			"evidence":{"feeds_healthy":true,"osv_ok":true,"partial_gap":false,"omitted_count":0,"coverage_scope":"app_only","evidence_level":null,"drop_flagged":false,"prev_component_count":10,"curr_component_count":10},
+			"summary":{"urgent":0,"exploited":0,"malware":0,"open":0,"unverified":0,"waiting":0},
+			"actions_resolved":[],"actions_still_open":[],"actions_introduced":[],"is_current_sequence":true,"console_url":"https://app.patkp.com/source/` + srcUUID + `"
+		}`))
+	}))
+	defer srv.Close()
+
+	var out, errOut bytes.Buffer
+	code := VerifyMain(context.Background(), []string{
+		"--run", runUUID, "--wait", "--timeout", "5s",
+		"--api-url", srv.URL, "--ca", writeTestServerCA(t, srv), "--json",
+	}, &out, &errOut, env)
+	if code != ExitSuccess || polls.Load() != 2 {
+		t.Fatalf("final clamped poll exit=%d polls=%d want exit=0 polls=2 (stderr=%q)", code, polls.Load(), errOut.String())
+	}
+
+	// 2. Fail-closed on unexpected verification state or nil claim.Summary when --fail-on is non-empty.
+	resBadState := evaluateRunVerification(&agentwire.RunVerificationResponse{State: "unexpected_state", Verdict: "verified_clean"}, VerifyOptions{})
+	if resBadState.Passed || resBadState.ExitCode != ExitVerificationFailed {
+		t.Fatalf("unexpected verification state did not fail closed: %+v", resBadState)
+	}
+	resBadClaimState := evaluateClaimStatus(&agentwire.ClaimStatusResponse{State: "unexpected_state"}, VerifyOptions{})
+	if resBadClaimState.Passed || resBadClaimState.ExitCode != ExitVerificationFailed {
+		t.Fatalf("unexpected claim state did not fail closed: %+v", resBadClaimState)
+	}
+	resNilSummary := evaluateClaimStatus(&agentwire.ClaimStatusResponse{State: "ready", Summary: nil}, VerifyOptions{FailOn: FailOnSet{"urgent": true}})
+	if resNilSummary.Passed || resNilSummary.ExitCode != ExitVerificationFailed {
+		t.Fatalf("nil claim.Summary with --fail-on urgent did not fail closed: %+v", resNilSummary)
+	}
+
+	// 3. Shared overall deadline across verifyTargetReceipts (2 targets both pending with expired deadline -> each gets 1 check, no second fresh timeout).
+	var targetPolls atomic.Int32
+	srvPend := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		targetPolls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"schema":"patchkeep.run_verification.v1","run_id":"` + runUUID + `","source_id":"` + srcUUID + `",
+			"external_key":"ci/v1/api","source_name":"api","sequence":100,"state":"pending","verdict":"pending",
+			"committed_at":"2026-12-28T10:00:00Z","evaluated_at":null,"retry_after_seconds":10,
+			"evidence":{"feeds_healthy":true,"osv_ok":true,"partial_gap":false,"omitted_count":0,"coverage_scope":"app_only","evidence_level":null,"drop_flagged":false,"prev_component_count":10,"curr_component_count":10},
+			"summary":{"urgent":0,"exploited":0,"malware":0,"open":0,"unverified":0,"waiting":0},
+			"actions_resolved":[],"actions_still_open":[],"actions_introduced":[],"is_current_sequence":true,"console_url":"https://app.patkp.com/source/` + srcUUID + `"
+		}`))
+	}))
+	defer srvPend.Close()
+	cli, err := NewAPIClient(env, APIClientOptions{APIOrigin: srvPend.URL, CAFile: writeTestServerCA(t, srvPend)})
+	if err != nil {
+		t.Fatalf("NewAPIClient: %v", err)
+	}
+	targets := []TargetReceipt{
+		{Target: "k8s/v1/c/ns/d/a", Status: "ok", RunID: runUUID},
+		{Target: "k8s/v1/c/ns/d/b", Status: "ok", RunID: runUUID},
+	}
+	var errBuf bytes.Buffer
+	vc, _, _, _ := verifyTargetReceipts(context.Background(), "k8s sync", cli, VerifyPlan{Mode: VerifyModeAgentAPI}, targets, VerifyOptions{
+		Wait:     true,
+		Deadline: now().Add(-time.Second),
+	}, &errBuf)
+	if vc != ExitRetryable || targetPolls.Load() != 2 {
+		t.Fatalf("shared deadline verifyTargetReceipts code=%d polls=%d want code=6 polls=2", vc, targetPolls.Load())
+	}
 }
 
 func TestTriageCLISubcommandsAndLocalSecretPreCheck(t *testing.T) {
@@ -611,7 +756,7 @@ func TestTriageCLISubcommandsAndLocalSecretPreCheck(t *testing.T) {
 			_, _ = w.Write([]byte(`{"marker_id":"` + markerUUID + `","status":"received","review_url":"https://app.patkp.com/#/proj/suppressions/` + markerUUID + `"}`))
 		case "/v1/triage/markers/" + markerUUID + "/withdraw":
 			sawWithdraw = true
-			_, _ = w.Write([]byte(`{"status":"ok","marker_id":"` + markerUUID + `","state":"withdrawn"}`))
+			_, _ = w.Write([]byte(`{"status":"ok","marker_id":"` + markerUUID + `","state":"removed","version":3}`))
 		case "/v1/agent/suppressions":
 			_, _ = w.Write([]byte(`{"schema":"patchkeep.agent_suppressions.v1","markers":[],"as_of":"2026-12-28T10:00:00Z"}`))
 		case "/v1/triage/actions/" + actRef + "/work-link":
@@ -671,6 +816,10 @@ func TestTriageCLISubcommandsAndLocalSecretPreCheck(t *testing.T) {
 	}, &out, &errOut, env)
 	if code != ExitSuccess || !sawWithdraw {
 		t.Fatalf("triage withdraw exit=%d saw=%v stderr=%q", code, sawWithdraw, errOut.String())
+	}
+	var wResp agentwire.TriageWithdrawResponse
+	if err := agentwire.DecodeStrict(out.Bytes(), &wResp); err != nil || wResp.State != "removed" || wResp.Version != 3 {
+		t.Fatalf("triage withdraw strict decode failed: %+v (%v)", wResp, err)
 	}
 
 	// 5. triage list

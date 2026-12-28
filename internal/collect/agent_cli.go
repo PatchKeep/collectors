@@ -107,14 +107,18 @@ const (
 
 // VerifyOptions configures run verification and polling.
 type VerifyOptions struct {
-	RunID        string
-	ExternalKey  string
-	SourceID     string
-	Action       string
-	Wait         bool
-	Timeout      time.Duration
-	FailOn       FailOnSet
-	AllowPartial bool
+	RunID               string
+	ExternalKey         string
+	SourceID            string
+	Action              string
+	Wait                bool
+	Timeout             time.Duration
+	Deadline            time.Time
+	FailOn              FailOnSet
+	AllowPartial        bool
+	RequireIngestWrite  bool
+	RequireIngestPrune  bool
+	RequireProjectScope bool
 }
 
 // VerifyPlan holds the preflighted verification route and key capabilities.
@@ -147,6 +151,26 @@ func PreflightVerify(ctx context.Context, client *APIClient, opts VerifyOptions)
 	ks, err := client.KeySelf(ctx)
 	if err != nil {
 		return VerifyPlan{}, err
+	}
+	if opts.RequireIngestWrite && !ks.HasGrant(agentwire.GrantIngestWrite) {
+		return VerifyPlan{}, &APIError{
+			HTTPCode:      http.StatusForbidden,
+			Status:        "missing_grant",
+			RequiredGrant: string(agentwire.GrantIngestWrite),
+		}
+	}
+	if opts.RequireIngestPrune && !ks.HasGrant(agentwire.GrantIngestPrune) {
+		return VerifyPlan{}, &APIError{
+			HTTPCode:      http.StatusForbidden,
+			Status:        "missing_grant",
+			RequiredGrant: string(agentwire.GrantIngestPrune),
+		}
+	}
+	if opts.RequireProjectScope && ks.ScopeKind != "project" {
+		return VerifyPlan{}, &APIError{
+			HTTPCode: http.StatusForbidden,
+			Status:   "forbidden",
+		}
 	}
 	if ks.HasGrant(agentwire.GrantRiskRead) {
 		return VerifyPlan{
@@ -226,12 +250,16 @@ func FormatVerifyResumeCommand(opts VerifyOptions) string {
 
 // ExecuteVerify polls (when opts.Wait is true) and evaluates run verification.
 func ExecuteVerify(ctx context.Context, client *APIClient, plan VerifyPlan, opts VerifyOptions) (*VerifyOutcome, error) {
-	timeout := opts.Timeout
-	if timeout <= 0 {
-		timeout = 300 * time.Second
+	deadline := opts.Deadline
+	if deadline.IsZero() {
+		timeout := opts.Timeout
+		if timeout <= 0 {
+			timeout = 300 * time.Second
+		}
+		deadline = now().Add(timeout)
 	}
-	deadline := now().Add(timeout)
 	resumeCmd := FormatVerifyResumeCommand(opts)
+	clampedFinal := false
 
 	for {
 		if ctx.Err() != nil {
@@ -252,6 +280,16 @@ func ExecuteVerify(ctx context.Context, client *APIClient, plan VerifyPlan, opts
 						Claim:         claim,
 					}, nil
 				}
+				if clampedFinal {
+					return &VerifyOutcome{
+						ExitCode:      ExitRetryable,
+						Pending:       true,
+						TimedOut:      true,
+						Reason:        "timed out while run evaluation remained pending",
+						ResumeCommand: resumeCmd,
+						Claim:         claim,
+					}, nil
+				}
 				rem := deadline.Sub(now())
 				if rem <= 0 {
 					return &VerifyOutcome{
@@ -268,24 +306,12 @@ func ExecuteVerify(ctx context.Context, client *APIClient, plan VerifyPlan, opts
 					retrySec = 5
 				}
 				wait := apiJitterFn(time.Duration(retrySec) * time.Second)
-				if wait > rem {
+				if wait >= rem {
 					wait = rem
+					clampedFinal = true
 				}
 				if !apiSleepFn(ctx, wait) {
 					return nil, ctx.Err()
-				}
-				if !deadline.After(now()) {
-					// Perform one final check only if deadline wasn't strictly passed before sleep.
-					if rem <= wait {
-						return &VerifyOutcome{
-							ExitCode:      ExitRetryable,
-							Pending:       true,
-							TimedOut:      true,
-							Reason:        "timed out while run evaluation remained pending",
-							ResumeCommand: resumeCmd,
-							Claim:         claim,
-						}, nil
-					}
 				}
 				continue
 			}
@@ -306,6 +332,16 @@ func ExecuteVerify(ctx context.Context, client *APIClient, plan VerifyPlan, opts
 					RunVerification: rv,
 				}, nil
 			}
+			if clampedFinal {
+				return &VerifyOutcome{
+					ExitCode:        ExitRetryable,
+					Pending:         true,
+					TimedOut:        true,
+					Reason:          "timed out while run evaluation remained pending",
+					ResumeCommand:   resumeCmd,
+					RunVerification: rv,
+				}, nil
+			}
 			rem := deadline.Sub(now())
 			if rem <= 0 {
 				return &VerifyOutcome{
@@ -322,21 +358,12 @@ func ExecuteVerify(ctx context.Context, client *APIClient, plan VerifyPlan, opts
 				retrySec = 5
 			}
 			wait := apiJitterFn(time.Duration(retrySec) * time.Second)
-			if wait > rem {
+			if wait >= rem {
 				wait = rem
+				clampedFinal = true
 			}
 			if !apiSleepFn(ctx, wait) {
 				return nil, ctx.Err()
-			}
-			if rem <= wait {
-				return &VerifyOutcome{
-					ExitCode:        ExitRetryable,
-					Pending:         true,
-					TimedOut:        true,
-					Reason:          "timed out while run evaluation remained pending",
-					ResumeCommand:   resumeCmd,
-					RunVerification: rv,
-				}, nil
 			}
 			continue
 		}
@@ -358,10 +385,13 @@ func evaluateRunVerification(rv *agentwire.RunVerificationResponse, opts VerifyO
 	}
 
 	switch rv.State {
+	case "ready", "partial":
 	case "failed":
 		return fail("run evaluation failed")
 	case "superseded":
 		return fail("run was superseded before evaluation completed")
+	default:
+		return fail(fmt.Sprintf("unexpected verification state %q", rv.State))
 	}
 	if rv.Evidence.DropFlagged {
 		return fail("inventory drop flagged; fix cannot be verified")
@@ -417,28 +447,35 @@ func evaluateClaimStatus(claim *agentwire.ClaimStatusResponse, opts VerifyOption
 		return out
 	}
 	switch claim.State {
-	case "failed":
-		return fail("run evaluation failed")
-	case "superseded":
-		return fail("run was superseded before evaluation")
+	case "ready":
 	case "partial":
 		if !opts.AllowPartial {
 			return fail("evaluation completed with partial coverage (pass --allow-partial to accept)")
 		}
+	case "failed":
+		return fail("run evaluation failed")
+	case "superseded":
+		return fail("run was superseded before evaluation")
+	default:
+		return fail(fmt.Sprintf("unexpected claim state %q", claim.State))
 	}
-	if claim.Summary != nil {
-		if opts.FailOn.Has("urgent") && claim.Summary.Urgent > 0 {
-			return fail(fmt.Sprintf("--fail-on urgent breached (%d urgent finding(s) open)", claim.Summary.Urgent))
+	if claim.Summary == nil {
+		if len(opts.FailOn) > 0 {
+			return fail("claim response omitted summary counts required to evaluate --fail-on")
 		}
-		if opts.FailOn.Has("exploited") && claim.Summary.Exploited > 0 {
-			return fail(fmt.Sprintf("--fail-on exploited breached (%d exploited finding(s) open)", claim.Summary.Exploited))
-		}
-		if opts.FailOn.Has("malware") && claim.Summary.Malware > 0 {
-			return fail(fmt.Sprintf("--fail-on malware breached (%d malware finding(s) open)", claim.Summary.Malware))
-		}
-		if opts.FailOn.Has("open") && claim.Summary.Open > 0 {
-			return fail(fmt.Sprintf("--fail-on open breached (%d open finding(s))", claim.Summary.Open))
-		}
+		return out
+	}
+	if opts.FailOn.Has("urgent") && claim.Summary.Urgent > 0 {
+		return fail(fmt.Sprintf("--fail-on urgent breached (%d urgent finding(s) open)", claim.Summary.Urgent))
+	}
+	if opts.FailOn.Has("exploited") && claim.Summary.Exploited > 0 {
+		return fail(fmt.Sprintf("--fail-on exploited breached (%d exploited finding(s) open)", claim.Summary.Exploited))
+	}
+	if opts.FailOn.Has("malware") && claim.Summary.Malware > 0 {
+		return fail(fmt.Sprintf("--fail-on malware breached (%d malware finding(s) open)", claim.Summary.Malware))
+	}
+	if opts.FailOn.Has("open") && claim.Summary.Open > 0 {
+		return fail(fmt.Sprintf("--fail-on open breached (%d open finding(s))", claim.Summary.Open))
 	}
 	return out
 }

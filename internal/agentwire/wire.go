@@ -796,6 +796,7 @@ type TriageWithdrawResponse struct {
 	Status    string     `json:"status"`
 	MarkerID  string     `json:"marker_id"`
 	State     string     `json:"state"`
+	Version   int        `json:"version,omitempty"`
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 }
 
