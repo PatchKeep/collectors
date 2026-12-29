@@ -5264,7 +5264,7 @@ func (u *termUI) windowsScheduleFlow(ctx context.Context, src localSource, stack
 			return berr
 		}
 		fmt.Fprintln(u.out)
-		fmt.Fprintf(u.out, "%s\n", u.paint(colBold, "Windows Task Scheduler (PowerShell, daily 03:17 "+tzLabel+" with StartWhenAvailable — runs patkp.exe directly):"))
+		fmt.Fprintf(u.out, "%s\n", u.paint(colBold, "Windows Task Scheduler (PowerShell, daily 03:17 "+tzLabel+" with StartWhenAvailable and RunOnlyIfNetworkAvailable — runs patkp.exe directly):"))
 		fmt.Fprintf(u.out, "  %s\n\n", manualCmd)
 		fmt.Fprintf(u.out, "  %s %s\n", u.paint(colDim, "Log file:"), tilde(logFile))
 		fmt.Fprintf(u.out, "  %s Unregister-ScheduledTask -TaskName %s -Confirm:$false\n", u.paint(colDim, "Remove later:"), shellQuoteForOS("windows", tn))
@@ -5873,7 +5873,7 @@ func (u *termUI) cronScheduleFlow(ctx context.Context, src localSource, stack, t
 		fmt.Fprintln(u.out, u.paint(colBold, "Windows Task Scheduler (run in Windows PowerShell or Command Prompt):"))
 		fmt.Fprintf(u.out, "  %s\n\n", taskCmd)
 		fmt.Fprintf(u.out, "  %s %s\n", u.paint(colDim, "Wrapper script:"), tilde(wrapperPath))
-		fmt.Fprintf(u.out, "  %s Set-ScheduledTask -TaskName \"PatchKeep-%s\" -Settings (New-ScheduledTaskSettingsSet -StartWhenAvailable)\n", u.paint(colDim, "Catch up after sleep (PowerShell):"), src.name)
+		fmt.Fprintf(u.out, "  %s Set-ScheduledTask -TaskName \"PatchKeep-%s\" -Settings (New-ScheduledTaskSettingsSet -StartWhenAvailable -RunOnlyIfNetworkAvailable)\n", u.paint(colDim, "Catch up after sleep (PowerShell):"), src.name)
 		fmt.Fprintln(u.out, u.paint(colDim, "  Change /ST 09:00 to any preferred local time. Remove later with: schtasks /Delete /TN \"PatchKeep-"+src.name+"\" /F"))
 		return nil
 	case "show", "daily", "weekly":
@@ -5908,7 +5908,7 @@ func (u *termUI) cronScheduleFlow(ctx context.Context, src localSource, stack, t
 					fmt.Fprintln(u.out, u.paint(colBold, "  Recommended — schedule via Windows Task Scheduler (run in Windows PowerShell or Command Prompt):"))
 					fmt.Fprintf(u.out, "    %s\n", taskCmd)
 					fmt.Fprintf(u.out, "    %s %s\n", u.paint(colDim, "Wrapper script:"), tilde(wrapperPath))
-					fmt.Fprintf(u.out, "    %s Set-ScheduledTask -TaskName \"PatchKeep-%s\" -Settings (New-ScheduledTaskSettingsSet -StartWhenAvailable)\n", u.paint(colDim, "Catch up after sleep:"), src.name)
+					fmt.Fprintf(u.out, "    %s Set-ScheduledTask -TaskName \"PatchKeep-%s\" -Settings (New-ScheduledTaskSettingsSet -StartWhenAvailable -RunOnlyIfNetworkAvailable)\n", u.paint(colDim, "Catch up after sleep:"), src.name)
 				}
 				return nil
 			}

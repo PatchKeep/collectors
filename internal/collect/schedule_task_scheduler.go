@@ -106,7 +106,7 @@ func renderWindowsTaskSchedulerScript(collector string, src localSource, stack, 
 	psRegisterCmd = fmt.Sprintf(
 		"$a = New-ScheduledTaskAction -Execute %s -Argument %s; "+
 			"$t = %s; "+
-			"$s = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries; "+
+			"$s = New-ScheduledTaskSettingsSet -StartWhenAvailable -RunOnlyIfNetworkAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries; "+
 			"Register-ScheduledTask -TaskName %s -Action $a -Trigger $t -Settings $s -Force -ErrorAction Stop | Out-Null",
 		shellQuoteForOS("windows", execPath),
 		shellQuoteForOS("windows", argStr),
