@@ -909,6 +909,63 @@ func TestTriageCLISubcommandsAndLocalSecretPreCheck(t *testing.T) {
 	}
 }
 
+func TestTriageMarkRepeatedAndCommaSeparatedAdvisories(t *testing.T) {
+	var gotBody agentwire.TriageMarkerRequest
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/triage/markers" || r.Method != http.MethodPost {
+			http.NotFound(w, r)
+			return
+		}
+		if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusAccepted)
+		_ = json.NewEncoder(w).Encode(agentwire.TriageMarkerResponse{
+			Status:   "accepted",
+			MarkerID: "00000000-0000-4000-8000-000000000099",
+		})
+	}))
+	defer srv.Close()
+
+	caFile := writeTestServerCA(t, srv)
+
+	env := testEnvMap(map[string]string{
+		"PATKP_API_KEY":    testIngestAPIKey(0xD1),
+		"PATKP_INGEST_URL": srv.URL,
+	})
+	var out, errOut bytes.Buffer
+	code := TriageMain(context.Background(), []string{
+		"mark",
+		"--class", "mitigated",
+		"--reason", "waf_control",
+		"--note", "Mitigated across all five advisories by edge WAF rule",
+		"--source", "11111111-1111-4111-8111-111111111111",
+		"--advisory", "CVE-2020-7471",
+		"--advisory", "CVE-2021-35042,CVE-2022-28346",
+		"--advisory", "CVE-2022-28347",
+		"--advisory", "CVE-2022-34265",
+		"--advisory", "cve-2020-7471",
+		"--ecosystem", "pypi",
+		"--package", "django",
+		"--ca", caFile,
+		"--json",
+	}, &out, &errOut, env)
+	if code != ExitSuccess {
+		t.Fatalf("triage mark repeated --advisory failed: code=%d stderr=%q stdout=%q", code, errOut.String(), out.String())
+	}
+	want := []string{"CVE-2020-7471", "CVE-2021-35042", "CVE-2022-28346", "CVE-2022-28347", "CVE-2022-34265"}
+	if len(gotBody.Targets) != len(want) {
+		t.Fatalf("expected %d targets, got %d: %+v", len(want), len(gotBody.Targets), gotBody.Targets)
+	}
+	for i, wAdv := range want {
+		if gotBody.Targets[i].AdvisoryID != wAdv || gotBody.Targets[i].Ecosystem != "pypi" || gotBody.Targets[i].PackageName != "django" {
+			t.Fatalf("target[%d] mismatch: got %+v, want advisory=%s", i, gotBody.Targets[i], wAdv)
+		}
+	}
+}
+
 func mustReadFile(t *testing.T, p string) string {
 	t.Helper()
 	b, err := readBoundedFile(p)

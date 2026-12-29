@@ -1302,7 +1302,7 @@ Flags:
   --reason REASON        Structured reason matching --class (see above)
   --note TEXT            Plain-text explanation (20-1000 chars for suppress, 10-1000 for escalate; secrets are refused)
   --source UUID          Target source UUID (repeatable or comma-separated)
-  --advisory ID          Advisory or CVE ID (e.g. CVE-2025-54121)
+  --advisory ID          Advisory or CVE ID (repeatable or comma-separated; e.g. CVE-2025-54121)
   --ecosystem ECO        Package ecosystem (e.g. pypi, deb-ubuntu-24.04)
   --package PKG          Package name
   --pinned-version VER   Optional installed version pin (auto-breaks when version changes)
@@ -1339,7 +1339,7 @@ Flags:
   --reason REASON        Escalation reason (see above)
   --note TEXT            Plain-text explanation (10-1000 chars; secrets are refused)
   --source UUID          Target source UUID (repeatable or comma-separated)
-  --advisory ID          Advisory or CVE ID (e.g. CVE-2025-54121)
+  --advisory ID          Advisory or CVE ID (repeatable or comma-separated; e.g. CVE-2025-54121)
   --ecosystem ECO        Package ecosystem (e.g. pypi, deb-ubuntu-24.04)
   --package PKG          Package name
   --pinned-version VER   Optional installed version pin
@@ -1371,7 +1371,7 @@ func runTriageMark(ctx context.Context, args []string, forceEscalate bool, out, 
 		reason         string
 		note           string
 		sourceFlags    list
-		advisory       string
+		advisoryFlags  list
 		ecosystem      string
 		pkgName        string
 		pinnedVersion  string
@@ -1392,7 +1392,7 @@ func runTriageMark(ctx context.Context, args []string, forceEscalate bool, out, 
 	fs.StringVar(&reason, "reason", "", "")
 	fs.StringVar(&note, "note", "", "")
 	fs.Var(&sourceFlags, "source", "")
-	fs.StringVar(&advisory, "advisory", "", "")
+	fs.Var(&advisoryFlags, "advisory", "")
 	fs.StringVar(&ecosystem, "ecosystem", "", "")
 	fs.StringVar(&pkgName, "package", "", "")
 	fs.StringVar(&pinnedVersion, "pinned-version", "", "")
@@ -1450,7 +1450,23 @@ func runTriageMark(ctx context.Context, args []string, forceEscalate bool, out, 
 			}
 		}
 	}
-	if strings.TrimSpace(advisory) == "" || strings.TrimSpace(ecosystem) == "" || strings.TrimSpace(pkgName) == "" {
+	var advisories []string
+	seenAdvisories := map[string]struct{}{}
+	for _, raw := range advisoryFlags {
+		for _, part := range strings.Split(raw, ",") {
+			adv := strings.TrimSpace(part)
+			if adv == "" {
+				continue
+			}
+			key := strings.ToLower(adv)
+			if _, ok := seenAdvisories[key]; ok {
+				continue
+			}
+			seenAdvisories[key] = struct{}{}
+			advisories = append(advisories, adv)
+		}
+	}
+	if len(advisories) == 0 || strings.TrimSpace(ecosystem) == "" || strings.TrimSpace(pkgName) == "" {
 		return emitAPIError(subName, out, errOut, outputFmt, &taggedError{msg: "--advisory, --ecosystem, and --package are required", tag: errInvalidArgs})
 	}
 
@@ -1468,6 +1484,18 @@ func runTriageMark(ctx context.Context, args []string, forceEscalate bool, out, 
 		daysPtr = &days
 	}
 
+	targets := make([]agentwire.TriageTargetInput, 0, len(advisories))
+	ecoTrim := strings.TrimSpace(ecosystem)
+	pkgTrim := strings.TrimSpace(pkgName)
+	pinTrim := strings.TrimSpace(pinnedVersion)
+	for _, adv := range advisories {
+		targets = append(targets, agentwire.TriageTargetInput{
+			AdvisoryID:    adv,
+			Ecosystem:     ecoTrim,
+			PackageName:   pkgTrim,
+			PinnedVersion: pinTrim,
+		})
+	}
 	req := agentwire.TriageMarkerRequest{
 		Direction:   direction,
 		Class:       strings.TrimSpace(class),
@@ -1478,12 +1506,7 @@ func runTriageMark(ctx context.Context, args []string, forceEscalate bool, out, 
 		SubmittedBy: strings.TrimSpace(submittedBy),
 		Days:        daysPtr,
 		SourceIDs:   sourceIDs,
-		Targets: []agentwire.TriageTargetInput{{
-			AdvisoryID:    strings.TrimSpace(advisory),
-			Ecosystem:     strings.TrimSpace(ecosystem),
-			PackageName:   strings.TrimSpace(pkgName),
-			PinnedVersion: strings.TrimSpace(pinnedVersion),
-		}},
+		Targets:     targets,
 	}
 	// Run client-side secret scan BEFORE creating client or touching network.
 	if req.ContainsPossibleSecret() {

@@ -215,3 +215,32 @@ func TestCollectConsentNewEcosystems(t *testing.T) {
 		}
 	}
 }
+
+func TestCycloneDXApachePublicMirrorAllowed(t *testing.T) {
+	sbom := []byte(`{
+	  "bomFormat": "CycloneDX",
+	  "specVersion": "1.6",
+	  "components": [
+	    {"type": "library", "name": "log4j-core", "version": "2.14.1", "purl": "pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1", "externalReferences": [{"type": "distribution", "url": "https://archive.apache.org/dist/logging/log4j/2.14.1/apache-log4j-2.14.1-bin.tar.gz"}]},
+	    {"type": "library", "name": "commons-io", "version": "2.11.0", "purl": "pkg:maven/commons-io/commons-io@2.11.0", "externalReferences": [{"type": "distribution", "url": "https://dlcdn.apache.org/commons/io/binaries/commons-io-2.11.0-bin.tar.gz"}]},
+	    {"type": "library", "name": "internal-core", "version": "1.0.0", "purl": "pkg:maven/com.corp.internal/internal-core@1.0.0", "externalReferences": [{"type": "distribution", "url": "https://nexus.corp.internal/repository/releases/internal-core-1.0.0.jar"}]}
+	  ]
+	}`)
+	p, err := Project(sbom, "", Rules{})
+	if err != nil {
+		t.Fatalf("Project: %v", err)
+	}
+	gotPublic := map[string]bool{}
+	for _, r := range p.Rows {
+		gotPublic[r.Name+"@"+r.Version] = true
+	}
+	if !gotPublic["org.apache.logging.log4j:log4j-core@2.14.1"] {
+		t.Fatalf("expected log4j-core from archive.apache.org to stay public; rows=%+v pending=%+v", p.Rows, p.Pending)
+	}
+	if !gotPublic["commons-io:commons-io@2.11.0"] {
+		t.Fatalf("expected commons-io from dlcdn.apache.org to stay public; rows=%+v pending=%+v", p.Rows, p.Pending)
+	}
+	if gotPublic["com.corp.internal:internal-core@1.0.0"] {
+		t.Fatalf("expected private nexus artifact to remain held locally")
+	}
+}
