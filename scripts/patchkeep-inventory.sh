@@ -655,7 +655,7 @@ installed=0
 cleanup() {
   spin_stop
   rm -rf "$new.d"
-  rm -f "$new" "$new.tmp" "$new.err" "$new.fb.err" "$new.lock" "$new.check" "$new.pkgs" "$new.names" "$new.pol" "$new.polg" "$new.orig" "$new.review" "$new.sent"
+  rm -f "$new" "$new.tmp" "$new.err" "$new.fb.err" "$new.lock" "$new.check" "$new.pkgs" "$new.names" "$new.pol" "$new.polg" "$new.orig" "$new.pre" "$new.cand" "$new.man" "$new.taps" "$new.review" "$new.sent"
   if [ "$installed" = 1 ]; then
     # A refusal after the new file was put in place restores the old one.
     if [ -f "$prev" ]; then mv -f "$prev" "$out"; else rm -f "$out"; fi

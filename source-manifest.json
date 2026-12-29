@@ -777,7 +777,7 @@
   },
   "scripts/patchkeep-inventory.sh": {
     "mode": "100755",
-    "sha256": "68ca2758e252af55927c2153975960706788cba31943a34472da44bf7d0958fa"
+    "sha256": "5437e2b1130903d8534054a4f35d0fe9f01001a3c6432580b30419b31a8c2050"
   },
   "scripts/test-source.py": {
     "mode": "100644",
