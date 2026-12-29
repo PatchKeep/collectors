@@ -375,12 +375,38 @@ func TestBareReplayK8sHintAndNativeLockfileDefaultRepo(t *testing.T) {
 		}
 	}
 
-	// Help output must document --stack and --repo.
+	// Help output must document --stack and --repo and wrap cleanly within 80 columns.
 	var helpOut bytes.Buffer
 	if err := Run(context.Background(), []string{"--help"}, &helpOut); err != nil {
 		t.Fatalf("Run(--help) failed: %v", err)
 	}
-	if !strings.Contains(helpOut.String(), "--stack STACK") || !strings.Contains(helpOut.String(), "--repo DIR") {
-		t.Fatalf("collect --help missing --stack / --repo:\n%s", helpOut.String())
+	helpText := helpOut.String()
+	if !strings.Contains(helpText, "--stack STACK") || !strings.Contains(helpText, "--repo DIR") {
+		t.Fatalf("collect --help missing --stack / --repo:\n%s", helpText)
+	}
+	for i, line := range strings.Split(helpText, "\n") {
+		if len(line) > 80 {
+			t.Fatalf("collect --help line %d exceeds 80 columns (%d chars): %q", i+1, len(line), line)
+		}
+	}
+}
+
+func TestDisplaySelfPrefersPatkpForAppBundleWhenOnPATH(t *testing.T) {
+	fakeLookPath := func(name string) (string, error) {
+		if name == "patkp" {
+			return "/usr/local/bin/patkp", nil
+		}
+		return "", os.ErrNotExist
+	}
+	noLookPath := func(string) (string, error) { return "", os.ErrNotExist }
+
+	if got := displaySelfFor("/Applications/PatchKeep.app/Contents/MacOS/patkp", fakeLookPath); got != "patkp" {
+		t.Fatalf("displaySelfFor(.app bundle with patkp on PATH) = %q, want patkp", got)
+	}
+	if got := displaySelfFor("/usr/local/bin/patkp", fakeLookPath); got != "patkp" {
+		t.Fatalf("displaySelfFor(/usr/local/bin/patkp on PATH) = %q, want patkp", got)
+	}
+	if got := displaySelfFor("/Applications/PatchKeep.app/Contents/MacOS/patkp", noLookPath); got != "/Applications/PatchKeep.app/Contents/MacOS/patkp" {
+		t.Fatalf("displaySelfFor(.app bundle NOT on PATH) = %q, want full path", got)
 	}
 }

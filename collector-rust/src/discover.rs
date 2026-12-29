@@ -23,6 +23,31 @@ pub struct ShelfItem {
 }
 
 impl ShelfItem {
+    /// Human-readable subtitle for the Checkout Queue row: displays the actual
+    /// lockfile/manifest name (e.g. `pypi · uv.lock`, `npm · package-lock.json`)
+    /// instead of the generic vault covers word `requirement`.
+    pub fn queue_subtitle(&self) -> String {
+        if self.covers == "requirement" {
+            if self.stack == "githubactions" {
+                return format!("{} · .github/workflows", self.stack);
+            }
+            if let Some(fname) = Path::new(&self.path)
+                .file_name()
+                .and_then(|s| s.to_str())
+                .filter(|s| !s.is_empty())
+                .or_else(|| {
+                    Path::new(&self.rel_path)
+                        .file_name()
+                        .and_then(|s| s.to_str())
+                        .filter(|s| !s.is_empty())
+                })
+            {
+                return format!("{} · {}", self.stack, fname);
+            }
+        }
+        format!("{} · {}", self.stack, self.covers)
+    }
+
     pub fn to_json(&self) -> Json {
         json::obj_from([
             ("id", Json::Str(self.id.clone())),
@@ -419,5 +444,38 @@ mod tests {
         }
 
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn test_queue_subtitle_shows_manifest_filename_instead_of_requirement() {
+        let mk = |stack: &str, covers: &str, path: &str, rel_path: &str| ShelfItem {
+            id: "x".into(),
+            category: "repo".into(),
+            title: "t".into(),
+            suggested_name: "s".into(),
+            stack: stack.into(),
+            covers: covers.into(),
+            path: path.into(),
+            rel_path: rel_path.into(),
+            status: "covered".into(),
+            summary: String::new(),
+            approx_count: 1,
+        };
+        assert_eq!(
+            mk("pypi", "requirement", "/tmp/demo/uv.lock", "demo/uv.lock").queue_subtitle(),
+            "pypi · uv.lock"
+        );
+        assert_eq!(
+            mk("npm", "requirement", "/tmp/demo/package-lock.json", "demo/package-lock.json").queue_subtitle(),
+            "npm · package-lock.json"
+        );
+        assert_eq!(
+            mk("githubactions", "requirement", "/tmp/demo/.github/workflows", "demo/.github/workflows").queue_subtitle(),
+            "githubactions · .github/workflows"
+        );
+        assert_eq!(
+            mk("os", "host", "/System/Library/CoreServices/SystemVersion.plist", "SystemVersion.plist").queue_subtitle(),
+            "os · host"
+        );
     }
 }

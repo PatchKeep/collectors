@@ -404,6 +404,39 @@ fn register_macos_app_bundle_bounded(app_bundle: &Path) {
     }
 }
 
+/// Collapses internal newlines/tabs/repeated whitespace into single spaces so
+/// OS scheduler stderr never slices vertically in UI banners or status bars.
+pub fn sanitize_schedule_error(raw: &str) -> String {
+    raw.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Verifies `launchctl print gui/<uid>/com.patkp.desktop.refresh` after
+/// `launchctl bootstrap` exits 0, matching the CLI's honesty guard.
+pub fn verify_launchctl_print_outcome(
+    code: Option<i32>,
+    stdout: &[u8],
+    stderr: &[u8],
+) -> Result<(), String> {
+    if code == Some(0) {
+        return Ok(());
+    }
+    let detail = sanitize_schedule_error(&String::from_utf8_lossy(stderr));
+    let detail = if detail.is_empty() {
+        sanitize_schedule_error(&String::from_utf8_lossy(stdout))
+    } else {
+        detail
+    };
+    Err(format!(
+        "LaunchAgent not loaded after bootstrap (exit {}: {})",
+        code.unwrap_or(1),
+        if detail.is_empty() {
+            "check System Settings -> Login Items"
+        } else {
+            &detail
+        }
+    ))
+}
+
 /// Installs the native OS daily schedule for the currently running PatchKeep Desktop binary.
 pub fn install_daily_schedule() -> Result<String, String> {
     let raw_exe = std::env::current_exe().map_err(|e| format!("resolve executable path: {}", e))?;
@@ -438,21 +471,32 @@ pub fn install_daily_schedule() -> Result<String, String> {
             return Err("could not resolve macOS gui domain uid".into());
         }
         let domain = format!("gui/{}", uid);
+        let service_target = format!("{}/{}", domain, LAUNCHD_LABEL);
         let _ = Command::new("launchctl")
             .args(["bootout", &domain, &plist_path.display().to_string()])
             .output();
         let boot = Command::new("launchctl")
             .args(["bootstrap", &domain, &plist_path.display().to_string()])
             .output()
-            .map_err(|e| format!("launchctl bootstrap failed: {}", e))?;
+            .map_err(|e| format!("launchctl bootstrap failed: {}", sanitize_schedule_error(&e.to_string())))?;
         if !boot.status.success() {
-            let stderr = String::from_utf8_lossy(&boot.stderr).trim().to_string();
+            let stderr = sanitize_schedule_error(&String::from_utf8_lossy(&boot.stderr));
             return Err(format!(
                 "launchctl bootstrap exited {} ({})",
                 boot.status.code().unwrap_or(1),
                 if stderr.is_empty() { "check System Settings -> Login Items" } else { &stderr }
             ));
         }
+        // Verify the service is actually loaded in launchd before reporting daily active.
+        let print_out = Command::new("launchctl")
+            .args(["print", &service_target])
+            .output()
+            .map_err(|e| format!("launchctl print failed: {}", sanitize_schedule_error(&e.to_string())))?;
+        verify_launchctl_print_outcome(
+            print_out.status.code(),
+            &print_out.stdout,
+            &print_out.stderr,
+        )?;
         return Ok("Daily automatic refresh active (macOS LaunchAgent, 03:17 local)".into());
     }
 
@@ -461,7 +505,7 @@ pub fn install_daily_schedule() -> Result<String, String> {
         let list_out = Command::new("crontab")
             .arg("-l")
             .output()
-            .map_err(|e| format!("read existing crontab: {}", e))?;
+            .map_err(|e| format!("read existing crontab: {}", sanitize_schedule_error(&e.to_string())))?;
         let existing = parse_crontab_list_output(
             list_out.status.code(),
             &list_out.stdout,
@@ -475,15 +519,17 @@ pub fn install_daily_schedule() -> Result<String, String> {
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
             .spawn()
-            .map_err(|e| format!("launch crontab: {}", e))?;
+            .map_err(|e| format!("launch crontab: {}", sanitize_schedule_error(&e.to_string())))?;
         if let Some(mut stdin) = child.stdin.take() {
             stdin
                 .write_all(updated.as_bytes())
-                .map_err(|e| format!("write crontab: {}", e))?;
+                .map_err(|e| format!("write crontab: {}", sanitize_schedule_error(&e.to_string())))?;
         }
-        let out = child.wait_with_output().map_err(|e| format!("crontab wait: {}", e))?;
+        let out = child
+            .wait_with_output()
+            .map_err(|e| format!("crontab wait: {}", sanitize_schedule_error(&e.to_string())))?;
         if !out.status.success() {
-            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            let stderr = sanitize_schedule_error(&String::from_utf8_lossy(&out.stderr));
             return Err(format!("crontab install failed: {}", stderr));
         }
         return Ok("Daily automatic refresh active (cron, 03:17 local)".into());
@@ -495,9 +541,9 @@ pub fn install_daily_schedule() -> Result<String, String> {
         let out = Command::new("schtasks")
             .args(&args)
             .output()
-            .map_err(|e| format!("schtasks failed: {}", e))?;
+            .map_err(|e| format!("schtasks failed: {}", sanitize_schedule_error(&e.to_string())))?;
         if !out.status.success() {
-            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            let stderr = sanitize_schedule_error(&String::from_utf8_lossy(&out.stderr));
             return Err(format!("Task Scheduler install failed: {}", stderr));
         }
         return Ok("Daily automatic refresh active (Windows Task Scheduler, 03:17 local)".into());
@@ -1114,6 +1160,34 @@ mod tests {
             Some(PathBuf::from("/Applications/PatchKeep.app"))
         );
         assert_eq!(find_enclosing_macos_app_bundle(Path::new("/usr/local/bin/patkp")), None);
+    }
+
+    #[test]
+    fn sanitize_schedule_error_collapses_newlines_and_whitespace() {
+        let raw = "Bootstrap failed: 5: Input/output error\nTry re-running the command as root\r\n  for richer errors.\t\n";
+        let clean = sanitize_schedule_error(raw);
+        assert!(!clean.contains('\n') && !clean.contains('\r'));
+        assert_eq!(
+            clean,
+            "Bootstrap failed: 5: Input/output error Try re-running the command as root for richer errors."
+        );
+    }
+
+    #[test]
+    fn verify_launchctl_print_outcome_enforces_loaded_service_and_sanitizes() {
+        assert!(verify_launchctl_print_outcome(Some(0), b"gui/501/com.patkp.desktop.refresh = {\n}", b"").is_ok());
+        let err = verify_launchctl_print_outcome(
+            Some(113),
+            b"",
+            b"Could not find service \"com.patkp.desktop.refresh\"\nin domain for user gui: 501\n",
+        )
+        .unwrap_err();
+        assert!(!err.contains('\n'), "error must be single-line: {}", err);
+        assert!(err.contains("exit 113"), "error missing exit code: {}", err);
+        assert!(err.contains("Could not find service"), "error missing detail: {}", err);
+
+        let fallback = verify_launchctl_print_outcome(Some(1), b"", b"   \n").unwrap_err();
+        assert!(fallback.contains("Login Items"), "fallback hint missing: {}", fallback);
     }
 
     #[test]

@@ -3361,6 +3361,73 @@ else
   fi
 fi
 installed=0
+# Record last_stack and last_repo in local meta.json (mode 0600, never sent)
+# while preserving existing fields and multi-target configurations so
+# subsequent config-only sends and Show plist / scheduling retain --stack.
+if [ "$scheduled" = 0 ] && [ -n "${config_dir:-}" ] && [ -d "$config_dir" ] && [ "$stack" != auto ]; then
+  _meta_repo=$repo
+  [ "$stack" = sbom ] && _meta_repo=$sbom
+  case "$stack" in host|go-binary) _meta_repo= ;; esac
+  if command -v python3 >/dev/null 2>&1; then
+    safe python3 - "$config_dir/meta.json" "$stack" "$_meta_repo" <<'PYMETA' 2>/dev/null || true
+import json, os, sys
+meta_path, stack, repo = sys.argv[1], sys.argv[2], sys.argv[3]
+if os.path.islink(meta_path):
+    sys.exit(0)
+meta = {}
+if os.path.isfile(meta_path):
+    try:
+        with open(meta_path, "r", encoding="utf-8") as f:
+            loaded = json.load(f)
+        if isinstance(loaded, dict):
+            meta = loaded
+    except Exception:
+        sys.exit(0)
+targets = meta.get("last_targets")
+if isinstance(targets, list) and len(targets) > 1:
+    sys.exit(0)
+meta["last_stack"] = stack
+if repo:
+    meta["last_repo"] = repo
+meta["last_targets"] = [{"stack": stack, "path": repo or meta.get("last_repo", "")}]
+tmp = meta_path + ".tmp." + str(os.getpid())
+fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+try:
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(meta, f, indent=2)
+        f.write("\n")
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, meta_path)
+finally:
+    if os.path.exists(tmp):
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+PYMETA
+  elif command -v node >/dev/null 2>&1; then
+    safe node -e '
+      const fs = require("fs");
+      const [metaPath, stack, repo] = process.argv.slice(1);
+      if (fs.existsSync(metaPath) && fs.lstatSync(metaPath).isSymbolicLink()) process.exit(0);
+      let meta = {};
+      if (fs.existsSync(metaPath)) {
+        try {
+          const loaded = JSON.parse(fs.readFileSync(metaPath, "utf8"));
+          if (loaded && typeof loaded === "object" && !Array.isArray(loaded)) meta = loaded;
+        } catch { process.exit(0); }
+      }
+      if (Array.isArray(meta.last_targets) && meta.last_targets.length > 1) process.exit(0);
+      meta.last_stack = stack;
+      if (repo) meta.last_repo = repo;
+      meta.last_targets = [{ stack, path: repo || meta.last_repo || "" }];
+      const tmp = metaPath + ".tmp." + process.pid;
+      fs.writeFileSync(tmp, JSON.stringify(meta, null, 2) + "\n", { mode: 0o600 });
+      fs.renameSync(tmp, metaPath);
+    ' "$config_dir/meta.json" "$stack" "$_meta_repo" 2>/dev/null || true
+  fi
+fi
 footer="Nothing was sent. The new inventory is written and stays until the next run."
 
 if [ "$send" = 1 ]; then

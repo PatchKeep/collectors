@@ -3,6 +3,7 @@ package collect
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -73,10 +74,19 @@ func detectLocalWorkspaceSubjects(dir string) map[string]bool {
 // safely inspected (escaping symlink, FIFO, oversized, or permission error),
 // failing closed rather than dropping workspace privacy holds.
 func detectLocalWorkspaceSubjectsChecked(dir string) (map[string]bool, error) {
+	subs, _, err := detectLocalWorkspaceSubjectsWithPresence(dir)
+	return subs, err
+}
+
+// detectLocalWorkspaceSubjectsWithPresence inspects immediate project manifest
+// files in dir, returning detected local workspace subjects and whether any
+// known project manifest file was present in dir.
+func detectLocalWorkspaceSubjectsWithPresence(dir string) (map[string]bool, bool, error) {
 	if strings.TrimSpace(dir) == "" {
-		return nil, nil
+		return nil, false, nil
 	}
 	out := map[string]bool{}
+	foundManifest := false
 	add := func(eco, name string) {
 		n := strings.TrimSpace(name)
 		if eco == "" || n == "" {
@@ -94,8 +104,9 @@ func detectLocalWorkspaceSubjectsChecked(dir string) (map[string]bool, error) {
 
 	// 1. package.json (root npm package name)
 	if b, ok, err := readLocalManifestWithin(dir, "package.json", maxLocalManifestBytes); err != nil {
-		return nil, err
+		return nil, false, err
 	} else if ok {
+		foundManifest = true
 		var pkg struct {
 			Name string `json:"name"`
 		}
@@ -106,8 +117,9 @@ func detectLocalWorkspaceSubjectsChecked(dir string) (map[string]bool, error) {
 
 	// 2. pyproject.toml ([project] name or [tool.poetry] name)
 	if b, ok, err := readLocalManifestWithin(dir, "pyproject.toml", maxLocalManifestBytes); err != nil {
-		return nil, err
+		return nil, false, err
 	} else if ok {
+		foundManifest = true
 		section := ""
 		for _, raw := range strings.Split(string(b), "\n") {
 			line := stripLocalTOMLComment(raw)
@@ -129,8 +141,9 @@ func detectLocalWorkspaceSubjectsChecked(dir string) (map[string]bool, error) {
 	// 3. uv.lock / poetry.lock / pdm.lock local/virtual/editable workspace packages
 	for _, lockName := range []string{"uv.lock", "poetry.lock", "pdm.lock"} {
 		if b, ok, err := readLocalManifestWithin(dir, lockName, maxLocalManifestBytes); err != nil {
-			return nil, err
+			return nil, false, err
 		} else if ok {
+			foundManifest = true
 			for _, name := range extractLocalPythonLockSubjects(string(b)) {
 				add("pypi", name)
 			}
@@ -139,8 +152,9 @@ func detectLocalWorkspaceSubjectsChecked(dir string) (map[string]bool, error) {
 
 	// 4. go.mod (module path)
 	if b, ok, err := readLocalManifestWithin(dir, "go.mod", maxLocalManifestBytes); err != nil {
-		return nil, err
+		return nil, false, err
 	} else if ok {
+		foundManifest = true
 		for _, raw := range strings.Split(string(b), "\n") {
 			line := strings.TrimSpace(raw)
 			if i := strings.Index(line, "//"); i >= 0 {
@@ -158,8 +172,9 @@ func detectLocalWorkspaceSubjectsChecked(dir string) (map[string]bool, error) {
 
 	// 5. Cargo.toml ([package] name)
 	if b, ok, err := readLocalManifestWithin(dir, "Cargo.toml", maxLocalManifestBytes); err != nil {
-		return nil, err
+		return nil, false, err
 	} else if ok {
+		foundManifest = true
 		section := ""
 		for _, raw := range strings.Split(string(b), "\n") {
 			line := stripLocalTOMLComment(raw)
@@ -179,9 +194,9 @@ func detectLocalWorkspaceSubjectsChecked(dir string) (map[string]bool, error) {
 	}
 
 	if len(out) == 0 {
-		return nil, nil
+		return nil, foundManifest, nil
 	}
-	return out, nil
+	return out, foundManifest, nil
 }
 
 func pep503Normalize(name string) string {
@@ -432,22 +447,52 @@ func sbomLocalSubjects(o options, cfg Config) map[string]bool {
 }
 
 func sbomLocalSubjectsChecked(o options, cfg Config) (map[string]bool, error) {
+	subs, _, _, _, err := sbomLocalSubjectsWithPresence(o, cfg)
+	return subs, err
+}
+
+func sbomLocalSubjectsWithPresence(o options, cfg Config) (subs map[string]bool, scannedDir string, manifestFound bool, pipedStdin bool, err error) {
 	if cfg.Format == "go-binary" || cfg.Format == "projection" {
-		return nil, nil
+		return nil, "", false, false, nil
 	}
 	if cfg.Input == "-" || o.file == "-" {
-		if cwd, err := os.Getwd(); err == nil {
-			return detectLocalWorkspaceSubjectsChecked(cwd)
+		pipedStdin = true
+		dir := strings.TrimSpace(o.repo)
+		if dir != "" {
+			dir = absPath(dir)
+			info, serr := os.Stat(dir)
+			if serr != nil || !info.IsDir() {
+				return nil, dir, false, true, fmt.Errorf("collect: --repo directory not found: %s", o.repo)
+			}
+			subs, manifestFound, err = detectLocalWorkspaceSubjectsWithPresence(dir)
+			return subs, dir, manifestFound, true, err
 		}
-		return nil, nil
+		if cwd, werr := os.Getwd(); werr == nil {
+			subs, manifestFound, err = detectLocalWorkspaceSubjectsWithPresence(cwd)
+			return subs, cwd, manifestFound, true, err
+		}
+		return nil, "", false, true, nil
+	}
+	if strings.TrimSpace(o.repo) != "" && o.stack == "sbom" {
+		dir := absPath(o.repo)
+		info, serr := os.Stat(dir)
+		if serr != nil || !info.IsDir() {
+			return nil, dir, false, false, fmt.Errorf("collect: --repo directory not found: %s", o.repo)
+		}
+		subs, manifestFound, err = detectLocalWorkspaceSubjectsWithPresence(dir)
+		return subs, dir, manifestFound, false, err
 	}
 	if o.file != "" {
-		return detectLocalWorkspaceSubjectsChecked(filepath.Dir(o.file))
+		dir := filepath.Dir(o.file)
+		subs, manifestFound, err = detectLocalWorkspaceSubjectsWithPresence(dir)
+		return subs, dir, manifestFound, false, err
 	}
 	if cfg.Input != "" {
-		return detectLocalWorkspaceSubjectsChecked(filepath.Dir(cfg.Input))
+		dir := filepath.Dir(cfg.Input)
+		subs, manifestFound, err = detectLocalWorkspaceSubjectsWithPresence(dir)
+		return subs, dir, manifestFound, false, err
 	}
-	return nil, nil
+	return nil, "", false, false, nil
 }
 
 func sbomLocalSubjectsForTargets(targets []discoveredTarget) map[string]bool {

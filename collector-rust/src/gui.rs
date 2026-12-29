@@ -112,6 +112,8 @@ struct MockSub {
     mock_partial_gap: Option<String>,
     pending_claim: Option<PendingClaim>,
     last_error: Option<String>,
+    schedule_failed: bool,
+    schedule_error: Option<String>,
     // //live state tracking
     has_summary: bool,
     active_run_id: Option<String>,
@@ -240,6 +242,7 @@ pub struct CheckoutApp {
     console_log: Vec<String>,
     show_console: bool,
     sync_status: String,
+    schedule_error_banner: Option<String>,
 
     show_sbom_modal: bool,
     sbom_path_input: String,
@@ -371,6 +374,7 @@ impl CheckoutApp {
             console_log: Vec::new(),
             show_console: false,
             sync_status: "Nothing sent yet".into(),
+            schedule_error_banner: None,
             show_sbom_modal: false,
             sbom_path_input: String::new(),
             sbom_error: None,
@@ -532,6 +536,8 @@ impl CheckoutApp {
                 mock_partial_gap: None,
                 pending_claim: None,
                 last_error: None,
+                schedule_failed: false,
+                schedule_error: None,
                 has_summary: true,
                 active_run_id: None,
                 upload_inflight: false,
@@ -713,6 +719,8 @@ impl CheckoutApp {
                 mock_partial_gap: partial.map(|s| s.to_string()),
                 pending_claim: None,
                 last_error: None,
+                schedule_failed: false,
+                schedule_error: None,
                 has_summary: true,
                 active_run_id: None,
                 upload_inflight: false,
@@ -898,6 +906,11 @@ impl CheckoutApp {
                         "alert_url",
                         s.alert_url.clone().map(Json::Str).unwrap_or(Json::Null),
                     ),
+                    ("schedule_failed", Json::Bool(s.schedule_failed)),
+                    (
+                        "schedule_error",
+                        s.schedule_error.clone().map(Json::Str).unwrap_or(Json::Null),
+                    ),
                 ])
             })
             .collect();
@@ -1049,6 +1062,15 @@ impl CheckoutApp {
                         mock_partial_gap: None,
                         pending_claim: None,
                         last_error: None,
+                        schedule_failed: s
+                            .get("schedule_failed")
+                            .and_then(|v| v.as_bool())
+                            .unwrap_or(false),
+                        schedule_error: s
+                            .get("schedule_error")
+                            .and_then(|v| v.as_str())
+                            .map(|v| crate::schedule::sanitize_schedule_error(v))
+                            .filter(|v| !v.is_empty()),
                         has_summary: !self.live_mode,
                         active_run_id: None,
                         upload_inflight: false,
@@ -1058,6 +1080,14 @@ impl CheckoutApp {
                             None
                         },
                     });
+                    if let Some(last) = self.subscriptions.last() {
+                        if last.schedule_failed && self.schedule_error_banner.is_none() {
+                            self.schedule_error_banner = last
+                                .schedule_error
+                                .clone()
+                                .or_else(|| Some("Daily schedule could not be registered — check System Settings -> Login Items.".into()));
+                        }
+                    }
                 }
             }
         }
@@ -1082,6 +1112,73 @@ impl CheckoutApp {
             }
             sub.last_error = None;
             sub.has_local_changes = scan.content_digest != sub.last_digest;
+        }
+    }
+
+    /// Updates explicit per-subscription schedule status and wrap-safe banner
+    /// after attempting to register the OS daily refresh schedule.
+    fn apply_schedule_install_result(
+        &mut self,
+        target_indices: &[usize],
+        res: Result<String, String>,
+    ) {
+        match res {
+            Ok(msg) => {
+                self.log_line(format!("[schedule] {}", msg));
+                self.schedule_error_banner = None;
+                for sub in &mut self.subscriptions {
+                    if sub.cadence != "one-time" && sub.cadence != "manual" {
+                        sub.schedule_failed = false;
+                        sub.schedule_error = None;
+                    }
+                }
+            }
+            Err(err) => {
+                let clean = crate::schedule::sanitize_schedule_error(&err);
+                self.log_line(format!("[schedule] error: {}", clean));
+                self.schedule_error_banner = Some(clean.clone());
+                for &idx in target_indices {
+                    if let Some(sub) = self.subscriptions.get_mut(idx) {
+                        if sub.cadence != "one-time" && sub.cadence != "manual" {
+                            sub.schedule_failed = true;
+                            sub.schedule_error = Some(clean.clone());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Transitions the footer `sync_status` cleanly out of `"Paired & uploading..."`
+    /// once background uploads complete, preserving any schedule failure in its
+    /// dedicated wrap-safe warning banner rather than freezing the upload status.
+    fn update_sync_status_after_uploads(&mut self) {
+        if self.checkout_inflight {
+            return;
+        }
+        let inflight = self.subscriptions.iter().filter(|s| s.upload_inflight).count();
+        if inflight > 0 {
+            self.sync_status = format!(
+                "Uploading {} source{} to PatchKeep...",
+                inflight,
+                if inflight == 1 { "" } else { "s" }
+            );
+            return;
+        }
+        if self.subscriptions.is_empty() {
+            self.sync_status = "Nothing sent yet".into();
+            return;
+        }
+        if self.subscriptions.iter().any(|s| s.mock_token_expired) {
+            self.sync_status = "Re-pairing required".into();
+        } else if self.subscriptions.iter().any(|s| s.last_error.is_some()) {
+            self.sync_status = "Upload error — see tracked row".into();
+        } else if self.subscriptions.iter().any(|s| s.mock_spooled) {
+            self.sync_status = "Queued locally (will retry)".into();
+        } else if self.subscriptions.iter().any(|s| s.schedule_failed) {
+            self.sync_status = "Synced · schedule failed".into();
+        } else {
+            self.sync_status = "Up to date".into();
         }
     }
 
@@ -1582,10 +1679,13 @@ impl CheckoutApp {
                         .any(|(sub, _)| sub.cadence != "one-time" && sub.cadence != "manual");
                     let policy_fresh = policy_gen == self.policy_gen;
                     let mut created_uploads: Vec<(usize, Option<privacy::ScanResult>)> = Vec::new();
+                    let mut created_indices: Vec<usize> = Vec::new();
                     for (sub, fresh_scan) in created {
                         self.subscriptions.push(sub);
+                        let new_idx = self.subscriptions.len() - 1;
+                        created_indices.push(new_idx);
                         created_uploads.push((
-                            self.subscriptions.len() - 1,
+                            new_idx,
                             if policy_fresh { Some(fresh_scan) } else { None },
                         ));
                     }
@@ -1600,23 +1700,16 @@ impl CheckoutApp {
                     }
                     // Check durable state persistence before registering the OS schedule.
                     let save_res = self.save_persisted_state_checked();
-                    let mut sched_msg = String::new();
                     if self.live_mode && created_len > 0 && newly_scheduled {
-                        if let Err(err) = &save_res {
-                            self.log_line(format!("[schedule] state save failed; skipping OS schedule: {}", err));
-                            sched_msg = format!("State save failed ({}) — schedule not installed", err);
-                        } else {
-                            match crate::schedule::install_daily_schedule() {
-                                Ok(msg) => {
-                                    self.log_line(format!("[schedule] {}", msg));
-                                    sched_msg = msg;
-                                }
-                                Err(err) => {
-                                    self.log_line(format!("[schedule] error: {}", err));
-                                    sched_msg = format!("Schedule install failed ({})", err);
-                                }
-                            }
-                        }
+                        let sched_res = match &save_res {
+                            Err(err) => Err(format!(
+                                "State save failed ({}) — schedule not installed",
+                                crate::schedule::sanitize_schedule_error(err)
+                            )),
+                            Ok(()) => crate::schedule::install_daily_schedule(),
+                        };
+                        self.apply_schedule_install_result(&created_indices, sched_res);
+                        let _ = self.save_persisted_state_checked();
                     } else if let Err(err) = &save_res {
                         self.log_line(format!("[state] save failed: {}", err));
                     }
@@ -1634,8 +1727,6 @@ impl CheckoutApp {
                             if created_len == 1 { "" } else { "s" },
                             failed_count
                         );
-                    } else if !sched_msg.is_empty() {
-                        self.sync_status = format!("Paired & uploading · {}", sched_msg);
                     } else {
                         self.sync_status = "Paired & uploading to PatchKeep...".into();
                     }
@@ -1905,6 +1996,7 @@ impl CheckoutApp {
                 self.log_line(log_msg);
             }
             self.recently_updated.insert(source_id, now_inst);
+            self.update_sync_status_after_uploads();
             self.save_persisted_state();
             ctx.request_repaint();
         }
@@ -2223,6 +2315,8 @@ impl CheckoutApp {
                         mock_partial_gap: None,
                         pending_claim: None,
                         last_error: None,
+                        schedule_failed: false,
+                        schedule_error: None,
                         has_summary: false,
                         active_run_id: None,
                         upload_inflight: false,
@@ -3153,6 +3247,8 @@ impl CheckoutApp {
                 mock_partial_gap: None,
                 pending_claim: None,
                 last_error: None,
+                schedule_failed: false,
+                schedule_error: None,
                 has_summary: true,
                 active_run_id: None,
                 upload_inflight: false,
@@ -3599,10 +3695,13 @@ impl eframe::App for CheckoutApp {
                         }
 
                         ui.add_space(8.0);
-                        ui.label(
-                            RichText::new(format!("Native Rust GUI · {}", self.sync_status))
-                                .color(MUTED)
-                                .size(11.0),
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(format!("PatchKeep Desktop · {}", self.sync_status))
+                                    .color(MUTED)
+                                    .size(11.0),
+                            )
+                            .truncate(),
                         );
                     });
                 });
@@ -4082,13 +4181,31 @@ impl CheckoutApp {
                                     clicked_open = Some((source_id.clone(), item.suggested_name.clone()));
                                 }
                             } else {
-                                let lbl = if cadence == "one-time" {
-                                    "Sent · up to date".to_string()
+                                let sched_failed = self
+                                    .subscriptions
+                                    .get(sub_idx)
+                                    .map(|s| s.schedule_failed)
+                                    .unwrap_or(false);
+                                if sched_failed {
+                                    if status_link_pill(
+                                        ui,
+                                        "Synced · schedule failed",
+                                        AMBER_SOFT,
+                                        Color32::from_rgb(233, 207, 161),
+                                        AMBER,
+                                        &tip,
+                                    ) {
+                                        clicked_open = Some((source_id.clone(), item.suggested_name.clone()));
+                                    }
                                 } else {
-                                    format!("Synced · {}", cadence)
-                                };
-                                if status_link_pill(ui, &lbl, FOREST_SOFT, Color32::from_rgb(196, 218, 203), FOREST, &tip) {
-                                    clicked_open = Some((source_id.clone(), item.suggested_name.clone()));
+                                    let lbl = if cadence == "one-time" {
+                                        "Sent · up to date".to_string()
+                                    } else {
+                                        format!("Synced · {}", cadence)
+                                    };
+                                    if status_link_pill(ui, &lbl, FOREST_SOFT, Color32::from_rgb(196, 218, 203), FOREST, &tip) {
+                                        clicked_open = Some((source_id.clone(), item.suggested_name.clone()));
+                                    }
                                 }
                             }
                         } else {
@@ -4191,7 +4308,7 @@ impl CheckoutApp {
         let mut toggle_inc = false;
         let mut toggle_exc = false;
 
-        // Level 3 hierarchical tree branches (Included + Excluded) — box-free, max 660px wide
+        // Level 3 hierarchical tree branches (Included + Excluded) — full row width
         Frame::new()
             .fill(RECESSED)
             .inner_margin(Margin {
@@ -4201,7 +4318,7 @@ impl CheckoutApp {
                 bottom: 10,
             })
             .show(ui, |ui| {
-                ui.set_max_width(660.0);
+                ui.set_min_width(ui.available_width());
                 let rail_top = ui.cursor().top();
 
                 // Quiet local path + inline Copy
@@ -4600,7 +4717,7 @@ impl CheckoutApp {
                                                 .frame(false),
                                         );
                                         ui.label(
-                                            RichText::new(format!("{} · {}", q.item.stack, q.item.covers))
+                                            RichText::new(q.item.queue_subtitle())
                                                 .color(MUTED_LIGHT)
                                                 .size(10.5),
                                         );
@@ -5061,6 +5178,66 @@ impl CheckoutApp {
             return;
         }
 
+        // Dedicated wrap-safe warning banner whenever OS daily schedule registration failed
+        let active_sched_err = self.schedule_error_banner.clone().or_else(|| {
+            self.subscriptions
+                .iter()
+                .find(|s| s.schedule_failed)
+                .and_then(|s| s.schedule_error.clone())
+        });
+        if let Some(sched_err) = active_sched_err {
+            let mut retry_sched = false;
+            Frame::new()
+                .fill(AMBER_SOFT)
+                .stroke(Stroke::new(1.0, Color32::from_rgb(233, 207, 161)))
+                .inner_margin(Margin::symmetric(14, 8))
+                .show(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        ui.vertical(|ui| {
+                            ui.label(
+                                RichText::new("Daily automatic refresh is not active")
+                                    .color(AMBER)
+                                    .strong()
+                                    .size(11.5),
+                            );
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(&sched_err)
+                                        .color(INK)
+                                        .size(11.0),
+                                )
+                                .wrap(),
+                            );
+                        });
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let rbtn = egui::Button::new(
+                                RichText::new("Retry schedule").color(AMBER).strong().size(11.0),
+                            )
+                            .fill(SURFACE)
+                            .stroke(Stroke::new(1.0, Color32::from_rgb(233, 207, 161)))
+                            .corner_radius(CornerRadius::same(4));
+                            if ui.add(rbtn).clicked() {
+                                retry_sched = true;
+                            }
+                        });
+                    });
+                });
+            if retry_sched {
+                let daily_indices: Vec<usize> = self
+                    .subscriptions
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, s)| s.cadence != "one-time" && s.cadence != "manual")
+                    .map(|(i, _)| i)
+                    .collect();
+                let res = crate::schedule::install_daily_schedule();
+                self.apply_schedule_install_result(&daily_indices, res);
+                self.update_sync_status_after_uploads();
+                let _ = self.save_persisted_state_checked();
+            }
+        }
+
         let mut toggle_reveal: Option<String> = None;
         let mut toggle_full: Option<String> = None;
         let mut copied_tok_key: Option<String> = None;
@@ -5277,15 +5454,45 @@ impl CheckoutApp {
                                             }
                                             ui.label(RichText::new("·").color(MUTED).size(11.0));
                                         }
-                                        ui.label(
-                                            RichText::new(format!(
-                                                "{} · {}",
-                                                sub.cadence, sub.last_run_id
-                                            ))
-                                            .monospace()
-                                            .color(meta_color)
-                                            .size(11.0),
-                                        );
+                                        let short_rid = short_run_id(&sub.last_run_id);
+                                        if sub.schedule_failed {
+                                            let sched_lbl = ui.label(
+                                                RichText::new("schedule failed")
+                                                    .monospace()
+                                                    .strong()
+                                                    .color(AMBER)
+                                                    .size(11.0),
+                                            );
+                                            if let Some(ref serr) = sub.schedule_error {
+                                                sched_lbl.on_hover_text(serr);
+                                            }
+                                            if !short_rid.is_empty() {
+                                                let rid_lbl = ui.label(
+                                                    RichText::new(format!("· {}", short_rid))
+                                                        .monospace()
+                                                        .color(meta_color)
+                                                        .size(11.0),
+                                                );
+                                                if sub.last_run_id != short_rid {
+                                                    rid_lbl.on_hover_text(&sub.last_run_id);
+                                                }
+                                            }
+                                        } else {
+                                            let meta_text = if short_rid.is_empty() {
+                                                sub.cadence.clone()
+                                            } else {
+                                                format!("{} · {}", sub.cadence, short_rid)
+                                            };
+                                            let meta_lbl = ui.label(
+                                                RichText::new(meta_text)
+                                                    .monospace()
+                                                    .color(meta_color)
+                                                    .size(11.0),
+                                            );
+                                            if !sub.last_run_id.is_empty() && sub.last_run_id != short_rid {
+                                                meta_lbl.on_hover_text(&sub.last_run_id);
+                                            }
+                                        }
                                     });
                                 });
                                 });
@@ -8109,6 +8316,20 @@ fn show_mock_remote_controls(live_mode: bool) -> bool {
     !live_mode
 }
 
+fn short_run_id(run_id: &str) -> String {
+    let trimmed = run_id.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    if let Some(rest) = trimmed.strip_prefix("run_") {
+        return format!("run_{}", rest.chars().take(8).collect::<String>());
+    }
+    if trimmed.chars().count() > 8 {
+        return trimmed.chars().take(8).collect();
+    }
+    trimmed.to_string()
+}
+
 fn default_cadence_for_mode(_live_mode: bool) -> &'static str {
     "daily"
 }
@@ -8296,5 +8517,88 @@ mod tests {
                 item.title
             );
         }
+    }
+
+    #[test]
+    fn test_schedule_failure_marks_sub_failed_sanitizes_newlines_and_recovers_footer() {
+        let tmp = TempDirGuard(std::env::temp_dir().join(format!(
+            "pk-gui-sched-honesty-{}",
+            std::process::id()
+        )));
+        let _ = std::fs::create_dir_all(&tmp.0);
+        let mut app = CheckoutApp::new(
+            tmp.0.clone(),
+            false,
+            false,
+            true,
+            "https://app.patkp.com".into(),
+        );
+        app.subscriptions.push(MockSub {
+            source_id: "11111111-2222-4333-8444-555555555555".into(),
+            source_name: "macbook · pypi".into(),
+            cadence: "daily".into(),
+            items: vec![],
+            last_digest: String::new(),
+            last_run_id: "a1b2c3d4-e5f6-4a7b-8c9d-0123456789ab".into(),
+            last_sent_epoch: 0,
+            poll_count: 0,
+            ready_count: 3,
+            waiting_count: 0,
+            held_count: 1,
+            has_local_changes: false,
+            report_token: None,
+            summary_token: None,
+            inbound_url: None,
+            alert_url: None,
+            sequence: 1,
+            accepted_sequence: 1,
+            mock_urgent: 0,
+            mock_open: 0,
+            mock_malware: 0,
+            mock_spooled: false,
+            mock_token_expired: false,
+            mock_partial_gap: None,
+            pending_claim: None,
+            last_error: None,
+            schedule_failed: false,
+            schedule_error: None,
+            has_summary: false,
+            active_run_id: None,
+            upload_inflight: true,
+            next_spool_retry_at: None,
+        });
+        app.sync_status = "Paired & uploading to PatchKeep...".into();
+
+        // Simulate failed launchctl bootstrap with embedded newlines.
+        app.apply_schedule_install_result(
+            &[0],
+            Err("launchctl bootstrap exited 5\n(Bootstrap failed: 5:\r\nInput/output error)".into()),
+        );
+        assert!(app.subscriptions[0].schedule_failed, "failed schedule must set schedule_failed=true");
+        let banner = app.schedule_error_banner.as_deref().unwrap_or("");
+        assert!(!banner.contains('\n') && !banner.contains('\r'), "banner error must be single-line: {:?}", banner);
+        assert!(banner.contains("launchctl bootstrap exited 5"));
+
+        // Once the upload finishes, footer must transition out of "Paired & uploading" cleanly.
+        app.subscriptions[0].upload_inflight = false;
+        app.update_sync_status_after_uploads();
+        assert_eq!(app.sync_status, "Synced · schedule failed");
+        assert!(!app.sync_status.contains("Paired & uploading"));
+
+        // Retry succeeds -> clears schedule_failed, banner, and transitions footer to Up to date.
+        app.apply_schedule_install_result(&[0], Ok("Daily automatic refresh active".into()));
+        app.update_sync_status_after_uploads();
+        assert!(!app.subscriptions[0].schedule_failed);
+        assert!(app.subscriptions[0].schedule_error.is_none());
+        assert!(app.schedule_error_banner.is_none());
+        assert_eq!(app.sync_status, "Up to date");
+    }
+
+    #[test]
+    fn test_short_run_id_truncates_uuids_and_preserves_short_ids() {
+        assert_eq!(short_run_id("a1b2c3d4-e5f6-4a7b-8c9d-0123456789ab"), "a1b2c3d4");
+        assert_eq!(short_run_id("run_0123456789abcdef"), "run_01234567");
+        assert_eq!(short_run_id("abc123"), "abc123");
+        assert_eq!(short_run_id("   "), "");
     }
 }
