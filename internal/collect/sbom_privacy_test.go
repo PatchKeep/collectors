@@ -395,3 +395,136 @@ func TestCRLFConfiguredAndNoRootCycloneDX(t *testing.T) {
 		t.Fatalf("combined SBOM union failed to hold dir-a-internal in dirB SBOM: %+v", pB.Rows)
 	}
 }
+
+// TestPipedSBOMOutsideCheckoutWarningAndRepoFlag verifies piped stdin SBOM
+// local-subject protection:
+// (a) piping --stack sbom --file - from outside a checkout emits a clear warning,
+// (b) passing --repo <checkout> from outside the checkout holds local workspace
+//     roots cleanly without leaking them and without emitting the warning,
+// (c) running inside the checkout does not emit a spurious warning, and
+// (d) passing a nonexistent --repo directory fails closed.
+func TestPipedSBOMOutsideCheckoutWarningAndRepoFlag(t *testing.T) {
+	checkout := t.TempDir()
+	if err := os.WriteFile(filepath.Join(checkout, "package.json"), []byte(`{
+		"name": "checkout-private-app",
+		"version": "0.1.0",
+		"private": true
+	}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(checkout, "uv.lock"), []byte(`
+version = 1
+[[package]]
+name = "checkout-py-app"
+version = "0.2.0"
+source = { virtual = "." }
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	outside := t.TempDir()
+
+	pipedCDX := `{
+		"bomFormat": "CycloneDX",
+		"specVersion": "1.6",
+		"metadata": { "component": { "type": "application", "name": "." } },
+		"components": [
+			{ "type": "library", "name": "checkout-private-app", "version": "0.1.0", "purl": "pkg:npm/checkout-private-app@0.1.0" },
+			{ "type": "library", "name": "checkout-py-app", "version": "0.2.0", "purl": "pkg:pypi/checkout-py-app@0.2.0" },
+			{ "type": "library", "name": "certifi", "version": "2026.11.20", "purl": "pkg:pypi/certifi@2026.11.20" }
+		]
+	}`
+
+	origWD, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(origWD) })
+	origStdin := stdinReader
+	t.Cleanup(func() { stdinReader = origStdin })
+
+	// (a) Outside checkout without --repo: emits unmistakable warning in both --review and send.
+	if err := os.Chdir(outside); err != nil {
+		t.Fatal(err)
+	}
+	fA := newInbound(t, tokenA)
+	eA := newEnv(t, fA, []byte(`{"components":[]}`), "")
+	stdinReader = strings.NewReader(pipedCDX)
+	var out bytes.Buffer
+	if err := Run(context.Background(), []string{"--config", eA.config, "--stack", "sbom", "--file", "-", "--review", "--plain"}, &out); err != nil {
+		t.Fatalf("review outside checkout failed: %v\n%s", err, out.String())
+	}
+	revOut := out.String()
+	if !strings.Contains(revOut, "Warning: no local project manifests found") || !strings.Contains(revOut, "--repo <dir>") {
+		t.Fatalf("expected outside-checkout warning in --review output, got:\n%s", revOut)
+	}
+
+	stdinReader = strings.NewReader(pipedCDX)
+	out.Reset()
+	if err := Run(context.Background(), []string{"--config", eA.config, "--stack", "sbom", "--file", "-", "--plain"}, &out); err != nil {
+		t.Fatalf("send outside checkout failed: %v\n%s", err, out.String())
+	}
+	sendOut := out.String()
+	if !strings.Contains(sendOut, "Warning: no local project manifests found") || !strings.Contains(sendOut, "--repo <dir>") {
+		t.Fatalf("expected outside-checkout warning in send output, got:\n%s", sendOut)
+	}
+
+	// (b) Outside checkout WITH --repo <checkout>: holds local workspace roots cleanly,
+	// does NOT leak them on the wire, and does NOT emit the warning.
+	fB := newInbound(t, tokenA)
+	eB := newEnv(t, fB, []byte(`{"components":[]}`), "")
+	stdinReader = strings.NewReader(pipedCDX)
+	out.Reset()
+	if err := Run(context.Background(), []string{"--config", eB.config, "--stack", "sbom", "--file", "-", "--repo", checkout, "--review", "--plain"}, &out); err != nil {
+		t.Fatalf("review with --repo failed: %v\n%s", err, out.String())
+	}
+	revRepo := out.String()
+	if strings.Contains(revRepo, "Warning: no local project manifests found") {
+		t.Fatalf("unexpected no-manifest warning when --repo points to checkout:\n%s", revRepo)
+	}
+	if !strings.Contains(revRepo, "npm/checkout-private-app") || !strings.Contains(revRepo, "pypi/checkout-py-app") {
+		t.Fatalf("expected local workspace roots to be held in review output:\n%s", revRepo)
+	}
+
+	stdinReader = strings.NewReader(pipedCDX)
+	out.Reset()
+	if err := Run(context.Background(), []string{"--config", eB.config, "--stack", "sbom", "--file", "-", "--repo", checkout, "--plain"}, &out); err != nil {
+		t.Fatalf("send with --repo failed: %v\n%s", err, out.String())
+	}
+	if strings.Contains(out.String(), "Warning: no local project manifests found") {
+		t.Fatalf("unexpected no-manifest warning on send with --repo:\n%s", out.String())
+	}
+	reqs := fB.requests()
+	if len(reqs) != 1 {
+		t.Fatalf("expected 1 uploaded report, got %d", len(reqs))
+	}
+	wire := string(reqs[0].body)
+	if strings.Contains(wire, "checkout-private-app") || strings.Contains(wire, "checkout-py-app") {
+		t.Fatalf("uploaded payload leaked local workspace roots despite --repo:\n%s", wire)
+	}
+	if !strings.Contains(wire, `"certifi"`) {
+		t.Fatalf("uploaded payload missing public certifi:\n%s", wire)
+	}
+
+	// (c) Running directly inside checkout without --repo: no spurious warning and roots held.
+	if err := os.Chdir(checkout); err != nil {
+		t.Fatal(err)
+	}
+	fC := newInbound(t, tokenA)
+	eC := newEnv(t, fC, []byte(`{"components":[]}`), "")
+	stdinReader = strings.NewReader(pipedCDX)
+	out.Reset()
+	if err := Run(context.Background(), []string{"--config", eC.config, "--stack", "sbom", "--file", "-", "--review", "--plain"}, &out); err != nil {
+		t.Fatalf("review inside checkout failed: %v\n%s", err, out.String())
+	}
+	if strings.Contains(out.String(), "Warning: no local project manifests found") {
+		t.Fatalf("spurious warning emitted inside checkout:\n%s", out.String())
+	}
+
+	// (d) Nonexistent --repo fails closed rather than silently dropping workspace holds.
+	stdinReader = strings.NewReader(pipedCDX)
+	out.Reset()
+	err = Run(context.Background(), []string{"--config", eC.config, "--stack", "sbom", "--file", "-", "--repo", filepath.Join(outside, "does-not-exist"), "--review", "--plain"}, &out)
+	if err == nil || !strings.Contains(err.Error(), "--repo directory not found") {
+		t.Fatalf("expected fail-closed error for missing --repo, got %v", err)
+	}
+}

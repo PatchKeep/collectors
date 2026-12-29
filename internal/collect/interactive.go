@@ -4501,6 +4501,81 @@ func findMacOSTCCProtectedTargets(home string, src localSource, stack, targetPat
 	return labels
 }
 
+// detectHelperStacksInDir reports the distinct helper-supported stacks present
+// in dir, matching scripts/patchkeep-inventory.sh's multi-stack detection.
+func detectHelperStacksInDir(dir string) []string {
+	dir = strings.TrimSpace(dir)
+	if dir == "" {
+		return nil
+	}
+	has := func(name string) bool {
+		info, err := os.Stat(filepath.Join(dir, name))
+		return err == nil && !info.IsDir()
+	}
+	var found []string
+	if has("package-lock.json") || has("npm-shrinkwrap.json") {
+		found = append(found, "npm")
+	}
+	if has("pnpm-lock.yaml") {
+		found = append(found, "pnpm")
+	}
+	if has("yarn.lock") {
+		found = append(found, "yarn")
+	}
+	if has("go.mod") || has("go.work") {
+		found = append(found, "go-modules")
+	}
+	if has("uv.lock") || has("requirements.txt") {
+		found = append(found, "python")
+	}
+	return found
+}
+
+// resolveScheduledTarget resolves the effective stack and repository/target
+// path for a scheduled command from explicit args, saved meta.json
+// (LastStack/LastRepo/LastTargets), and saved inventory stack provenance.
+func resolveScheduledTarget(src localSource, stack, targetPath string) (resolvedStack, resolvedRepo string) {
+	resolvedRepo = strings.TrimSpace(targetPath)
+	if resolvedRepo == "" && len(src.meta.LastTargets) == 1 {
+		resolvedRepo = strings.TrimSpace(src.meta.LastTargets[0].Path)
+	}
+	if resolvedRepo == "" {
+		resolvedRepo = strings.TrimSpace(src.meta.LastRepo)
+	}
+	if resolvedRepo == "" {
+		resolvedRepo, _ = os.Getwd()
+	}
+	resolvedStack = strings.TrimSpace(stack)
+	if resolvedStack == "" || resolvedStack == "auto" {
+		if s := strings.TrimSpace(src.meta.LastStack); s != "" && s != "auto" {
+			resolvedStack = s
+		} else if len(src.meta.LastTargets) == 1 && strings.TrimSpace(src.meta.LastTargets[0].Stack) != "" {
+			resolvedStack = strings.TrimSpace(src.meta.LastTargets[0].Stack)
+		} else if inferred := inferStackFromInventoryFile(src.cfg.Input, src.cfg.Format); inferred != "" {
+			resolvedStack = inferred
+		}
+	}
+	return resolvedStack, resolvedRepo
+}
+
+// checkScheduledStackAmbiguity checks whether scheduling src without an
+// explicit stack would hit a multi-stack repository (where patchkeep-inventory.sh
+// refuses to run without --stack).
+func checkScheduledStackAmbiguity(src localSource, stack, targetPath string) (resolvedStack, resolvedRepo string, ambiguousStacks []string) {
+	if len(src.meta.LastTargets) > 1 {
+		return src.meta.LastStack, src.meta.LastRepo, nil
+	}
+	resolvedStack, resolvedRepo = resolveScheduledTarget(src, stack, targetPath)
+	if resolvedStack != "" && resolvedStack != "auto" {
+		return resolvedStack, resolvedRepo, nil
+	}
+	detected := detectHelperStacksInDir(resolvedRepo)
+	if len(detected) > 1 {
+		return "", resolvedRepo, detected
+	}
+	return resolvedStack, resolvedRepo, nil
+}
+
 // buildScheduledDirectArgs returns the direct argv for `patchkeep collect ...`
 // when a scheduled refresh does not require the POSIX shell helper script.
 // Running the signed patchkeep binary directly in LaunchAgent ProgramArguments
@@ -4509,16 +4584,7 @@ func buildScheduledDirectArgs(collector string, src localSource, stack, targetPa
 	if len(src.meta.LastTargets) > 1 {
 		return []string{collector, "collect", "--config", src.cfgPath, "--rescan", "--scheduled"}, false, true
 	}
-	repo := targetPath
-	if repo == "" {
-		repo = src.meta.LastRepo
-	}
-	if repo == "" {
-		repo, _ = os.Getwd()
-	}
-	if stack == "" {
-		stack = src.meta.LastStack
-	}
+	stack, repo := resolveScheduledTarget(src, stack, targetPath)
 	switch stack {
 	case "docker-container":
 		return []string{collector, "collect", "--config", src.cfgPath, "--container", repo, "--scheduled"}, true, true
@@ -4563,16 +4629,7 @@ func buildScheduledCommandWith(helper, collector string, src localSource, stack,
 		}
 		return strings.Join(quoted, " "), logFile, singleStage
 	}
-	repo := targetPath
-	if repo == "" {
-		repo = src.meta.LastRepo
-	}
-	if repo == "" {
-		repo, _ = os.Getwd()
-	}
-	if stack == "" {
-		stack = src.meta.LastStack
-	}
+	stack, repo := resolveScheduledTarget(src, stack, targetPath)
 	cmd := []string{helper, "--collector", collector, "--config", src.cfgPath}
 	switch stack {
 	case "host":
@@ -4944,6 +5001,45 @@ func (u *termUI) uninstallLaunchAgent(ctx context.Context, src localSource) (boo
 }
 
 func (u *termUI) scheduleFlow(ctx context.Context, src localSource, stack, targetPath string) error {
+	resolvedStack, resolvedRepo, ambig := checkScheduledStackAmbiguity(src, stack, targetPath)
+	if len(ambig) > 1 {
+		var items []menuItem
+		for _, st := range ambig {
+			items = append(items, menuItem{
+				id:    st,
+				label: fmt.Sprintf("--stack %s", st),
+				hint:  stackDisplayLabel(st),
+			})
+		}
+		items = append(items, menuItem{id: "back", label: "Cancel", hint: ""})
+		chosen, err := u.chooseMenu(
+			"Multiple stacks found in "+tilde(resolvedRepo),
+			"Each scheduled source covers one stack. Choose which stack to include with --stack:",
+			items,
+		)
+		if err != nil || chosen == "" || chosen == "back" {
+			return fmt.Errorf("multiple stacks found in %s (%s); select a stack or rerun with --stack <stack> before scheduling", tilde(resolvedRepo), strings.Join(ambig, ", "))
+		}
+		stack = chosen
+		if targetPath == "" {
+			targetPath = resolvedRepo
+		}
+		if src.folder != "" && len(src.meta.LastTargets) <= 1 {
+			meta := loadSourceMeta(src.folder)
+			meta.LastStack = chosen
+			if meta.LastRepo == "" {
+				meta.LastRepo = resolvedRepo
+			}
+			meta.LastTargets = []savedTarget{{Stack: chosen, Path: meta.LastRepo}}
+			saveSourceMeta(src.folder, meta)
+			src.meta = meta
+		}
+	} else if stack == "" && resolvedStack != "" {
+		stack = resolvedStack
+		if targetPath == "" {
+			targetPath = resolvedRepo
+		}
+	}
 	switch u.osName() {
 	case "darwin":
 		return u.darwinScheduleFlow(ctx, src, stack, targetPath)

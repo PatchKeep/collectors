@@ -3,6 +3,7 @@ package collect
 import (
 	"bytes"
 	"encoding/xml"
+	"fmt"
 	"path/filepath"
 	"strings"
 )
@@ -27,6 +28,23 @@ func launchdSlug(name string) string {
 		return "source"
 	}
 	return slug
+}
+
+// buildLaunchdPlistChecked validates that a mixed-stack repository is not
+// scheduled without an explicit --stack before rendering the LaunchAgent plist.
+func buildLaunchdPlistChecked(helper, collector string, src localSource, stack, targetPath string) (label, filename, plistXML, logFile string, err error) {
+	resolvedStack, resolvedRepo, ambig := checkScheduledStackAmbiguity(src, stack, targetPath)
+	if len(ambig) > 1 {
+		return "", "", "", "", fmt.Errorf("multiple stacks found in %s (%s); pass --stack <stack> before generating a launchd plist", tilde(resolvedRepo), strings.Join(ambig, ", "))
+	}
+	if stack == "" && resolvedStack != "" {
+		stack = resolvedStack
+	}
+	if targetPath == "" && resolvedRepo != "" {
+		targetPath = resolvedRepo
+	}
+	label, filename, plistXML, logFile = buildLaunchdPlistWith(helper, collector, src, stack, targetPath)
+	return label, filename, plistXML, logFile, nil
 }
 
 // buildLaunchdPlistWith builds a macOS LaunchAgent property list matching the

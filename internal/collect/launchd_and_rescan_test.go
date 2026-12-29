@@ -581,3 +581,119 @@ func TestEmbeddedHelperReportsPermissionDeniedInsteadOfLockfileVersionUnknown(t 
 		t.Fatalf("scheduled permission refusal must not leak repository path:\n%s", got)
 	}
 }
+
+// TestMixedRepoConfigOnlyResendPreservesStackInShowPlist verifies that:
+// 1. After a config-only resend (`patkp collect --config ...`) on a mixed repo
+//    (`package-lock.json` + `uv.lock`), stack provenance from inventory.json
+//    (or preserved meta.LastStack) is recorded in meta.json and included as
+//    `--stack python` in `buildLaunchdPlistWith` and interactive `launchd-show`.
+// 2. When a mixed repo has NO saved stack and NO inventory stack provenance,
+//    `buildLaunchdPlistChecked` fails closed with an actionable error requiring
+//    `--stack` and interactive `scheduleFlow` prompts to select the stack
+//    rather than emitting a broken plist without `--stack`.
+func TestMixedRepoConfigOnlyResendPreservesStackInShowPlist(t *testing.T) {
+	mixedRepo := t.TempDir()
+	if err := os.WriteFile(filepath.Join(mixedRepo, "package-lock.json"), []byte(`{"name":"web","lockfileVersion":3,"packages":{"node_modules/lodash":{"version":"4.17.21"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(mixedRepo, "uv.lock"), []byte("version = 1\n[[package]]\nname = \"certifi\"\nversion = \"2026.11.20\"\nsource = { registry = \"https://pypi.org/simple\" }\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Case 1: inventory.json written by patchkeep-inventory.sh --stack python,
+	// then resent via config-only `patkp collect --config ...`.
+	pyInv := `{
+		"bomFormat": "CycloneDX",
+		"specVersion": "1.5",
+		"metadata": {
+			"tools": {
+				"components": [{"type": "application", "name": "patchkeep-inventory.sh --stack python"}]
+			}
+		},
+		"components": [
+			{"type": "library", "name": "certifi", "version": "2026.11.20", "purl": "pkg:pypi/certifi@2026.11.20"}
+		]
+	}`
+	f := newInbound(t, tokenA)
+	e := newEnv(t, f, []byte(pyInv), "")
+	// Seed meta.json with LastRepo only (simulating pre-fix helper run without LastStack).
+	saveSourceMeta(e.dir, sourceMeta{SourceName: "mixed-py", LastRepo: mixedRepo})
+
+	var sendOut bytes.Buffer
+	if err := Run(context.Background(), []string{"--config", e.config, "--plain"}, &sendOut); err != nil {
+		t.Fatalf("config-only resend failed: %v\n%s", err, sendOut.String())
+	}
+	metaAfter := loadSourceMeta(e.dir)
+	if metaAfter.LastStack != "python" {
+		t.Fatalf("expected config-only resend to infer LastStack=python, got %+v", metaAfter)
+	}
+	if metaAfter.LastRepo != mixedRepo {
+		t.Fatalf("expected LastRepo preserved, got %+v", metaAfter)
+	}
+
+	cfg, err := loadConfig(e.config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := localSource{folder: e.dir, name: "mixed-py", cfgPath: e.config, cfg: cfg, meta: metaAfter}
+	_, _, plistXML, _, err := buildLaunchdPlistChecked("/opt/bin/patchkeep-inventory.sh", "/opt/bin/patkp", src, "", "")
+	if err != nil {
+		t.Fatalf("buildLaunchdPlistChecked unexpected error: %v", err)
+	}
+	if !strings.Contains(plistXML, "--stack python") {
+		t.Fatalf("Show plist omitted --stack python after config-only resend:\n%s", plistXML)
+	}
+
+	// Case 2: Existing LastStack in meta.json is preserved across config-only resend
+	// even if inventory.json carries no tool provenance.
+	plainInv := `{"bomFormat":"CycloneDX","specVersion":"1.5","components":[{"type":"library","name":"certifi","version":"2026.11.20","purl":"pkg:pypi/certifi@2026.11.20"}]}`
+	f2 := newInbound(t, tokenA)
+	e2 := newEnv(t, f2, []byte(plainInv), "")
+	saveSourceMeta(e2.dir, sourceMeta{SourceName: "mixed-py-2", LastRepo: mixedRepo, LastStack: "python"})
+	sendOut.Reset()
+	if err := Run(context.Background(), []string{"--config", e2.config, "--plain"}, &sendOut); err != nil {
+		t.Fatalf("config-only resend 2 failed: %v\n%s", err, sendOut.String())
+	}
+	if got := loadSourceMeta(e2.dir).LastStack; got != "python" {
+		t.Fatalf("config-only resend clobbered existing LastStack: got %q, want python", got)
+	}
+
+	// Case 3: Ambiguous mixed repo with no LastStack and no inventory stack provenance
+	// fails closed in buildLaunchdPlistChecked and prompts in scheduleFlow.
+	f3 := newInbound(t, tokenA)
+	e3 := newEnv(t, f3, []byte(plainInv), "")
+	cfg3, err := loadConfig(e3.config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ambigSrc := localSource{
+		folder:  e3.dir,
+		name:    "mixed-ambig",
+		cfgPath: e3.config,
+		cfg:     cfg3,
+		meta:    sourceMeta{SourceName: "mixed-ambig", LastRepo: mixedRepo},
+	}
+	_, _, _, _, ambigErr := buildLaunchdPlistChecked("/opt/bin/patchkeep-inventory.sh", "/opt/bin/patkp", ambigSrc, "", "")
+	if ambigErr == nil || !strings.Contains(ambigErr.Error(), "multiple stacks found") || !strings.Contains(ambigErr.Error(), "--stack") {
+		t.Fatalf("expected fail-closed ambiguity error for mixed repo without stack, got %v", ambigErr)
+	}
+
+	// Interactive scheduleFlow on ambiguous mixed repo: select 2nd stack (python -> Down + Enter),
+	// then select 2nd option in darwin schedule menu (launchd-show -> Down + Enter).
+	var showBuf bytes.Buffer
+	uiShow := &termUI{
+		in:             &seqReader{chunks: [][]byte{[]byte("\x1b[B"), []byte("\r"), []byte("\x1b[B"), []byte("\r")}},
+		out:            &showBuf,
+		width:          100,
+		goos:           "darwin",
+		homeDir:        t.TempDir(),
+		launchAgentDir: filepath.Join(t.TempDir(), "LaunchAgents"),
+		runLaunchctl:   func(context.Context, ...string) ([]byte, error) { return nil, errors.New("not loaded") },
+	}
+	if err := uiShow.scheduleFlow(context.Background(), ambigSrc, "", ""); err != nil {
+		t.Fatalf("scheduleFlow with stack selection failed: %v\n%s", err, showBuf.String())
+	}
+	if !strings.Contains(showBuf.String(), "--stack python") {
+		t.Fatalf("interactive launchd-show after selecting python omitted --stack python:\n%s", showBuf.String())
+	}
+}

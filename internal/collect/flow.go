@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -100,6 +101,8 @@ func Main(ctx context.Context, args []string, stdout, stderr io.Writer, env Env,
 // logTime is the time on every scheduled line and on "Accepted".
 const logTime = "2006-01-02 15:04:05 -0700"
 
+var lookPathSelf = exec.LookPath
+
 // self is this binary's path as the owner can paste it.
 func self() string {
 	if p, err := os.Executable(); err == nil {
@@ -109,6 +112,55 @@ func self() string {
 		return p
 	}
 	return "patkp"
+}
+
+// displaySelf prefers the short command name "patkp" for user-facing Next
+// hints when patkp is available on PATH (or points to the same binary /
+// standard .app bundle install), instead of printing a long
+// .app/Contents/MacOS/patkp path.
+func displaySelf() string {
+	return displaySelfFor(self(), lookPathSelf)
+}
+
+func displaySelfFor(exe string, lookPath func(string) (string, error)) string {
+	if exe == "" || exe == "patkp" {
+		return "patkp"
+	}
+	if lookPath == nil {
+		return exe
+	}
+	lp, err := lookPath("patkp")
+	if err != nil || strings.TrimSpace(lp) == "" {
+		return exe
+	}
+	resolvedExe := exe
+	if r, rerr := filepath.EvalSymlinks(exe); rerr == nil {
+		resolvedExe = r
+	}
+	resolvedLP := lp
+	if r, rerr := filepath.EvalSymlinks(lp); rerr == nil {
+		resolvedLP = r
+	}
+	if filepath.Clean(resolvedLP) == filepath.Clean(resolvedExe) {
+		return "patkp"
+	}
+	normExe := filepath.ToSlash(filepath.Clean(resolvedExe))
+	if strings.HasSuffix(normExe, ".app/Contents/MacOS/patkp") {
+		return "patkp"
+	}
+	if filepath.Base(normExe) == "patkp" {
+		switch filepath.Dir(normExe) {
+		case "/usr/local/bin", "/opt/homebrew/bin", "/usr/bin":
+			return "patkp"
+		}
+		if home, herr := os.UserHomeDir(); herr == nil && home != "" {
+			normHome := filepath.ToSlash(filepath.Clean(home))
+			if normExe == normHome+"/.patkp/bin/patkp" || normExe == normHome+"/.patchkeep/bin/patkp" {
+				return "patkp"
+			}
+		}
+	}
+	return exe
 }
 
 func absPath(p string) string {
@@ -134,7 +186,8 @@ func configArg(args []string) string {
 // nextAfter is what to do after a refusal or failure, with real paths.
 func nextAfter(err error, args []string) []nextStep {
 	cfg := configArg(args)
-	again := append([]string{self()}, "collect")
+	cmdSelf := displaySelf()
+	again := append([]string{cmdSelf}, "collect")
 	again = append(again, args...)
 	for i, a := range again {
 		if (a == "--config" || a == "-config") && i+1 < len(again) {
@@ -148,7 +201,7 @@ func nextAfter(err error, args []string) []nextStep {
 		return []nextStep{{say: "Rename the folder, which keeps its source.json, then run the same setup command again:",
 			cmds: [][]string{{"mv", m.from, m.to}, again}}}
 	case errors.Is(err, errUsage), errors.Is(err, errSetupUsage):
-		return []nextStep{{say: "See what each mode does, and never does:", cmds: [][]string{{self(), "collect", "--explain"}}}}
+		return []nextStep{{say: "See what each mode does, and never does:", cmds: [][]string{{cmdSelf, "collect", "--explain"}}}}
 	case errors.Is(err, err408):
 		return []nextStep{{say: "Nothing is lost: the upload timed out on a slow connection, so the run is kept on this machine and goes first. Run the same command again (and pass --chunk-rows 1000 on future runs if your connection stays slow):", cmds: [][]string{again}}}
 	case errors.Is(err, err400):
@@ -162,20 +215,20 @@ func nextAfter(err error, args []string) []nextStep {
 		home, _ := os.UserHomeDir()
 		return []nextStep{
 			{say: "In the console, open the source and choose Download setup to issue a new token. Then run this; it replaces the token and keeps your source.json:",
-				cmds: [][]string{{self(), "collect", "--setup", filepath.Join(home, "Downloads", setupFile)}}},
+				cmds: [][]string{{cmdSelf, "collect", "--setup", filepath.Join(home, "Downloads", setupFile)}}},
 			{say: "and then this command again.", cmds: [][]string{again}},
 		}
 	case errors.Is(err, errEmpty):
-		reviewCmd := []string{self(), "collect", "--config", cfg}
+		reviewCmd := []string{cmdSelf, "collect", "--config", cfg}
 		if boolFlagArg(args, "rescan") {
 			reviewCmd = append(reviewCmd, "--rescan")
 		}
 		reviewCmd = append(reviewCmd, "--review")
 		return []nextStep{{say: "Read why each row stays out:", cmds: [][]string{reviewCmd}}}
 	case errors.Is(err, errConfig) && cfg != "" && !exists(cfg):
-		return []nextStep{{say: "There is no file at " + cfg + ". Pass a source config (~/.patkp/<source>/source.json), or run `" + self() + "` interactively to scan a folder."}}
+		return []nextStep{{say: "There is no file at " + cfg + ". Pass a source config (~/.patkp/<source>/source.json), or run `" + cmdSelf + "` interactively to scan a folder."}}
 	case errors.Is(err, errConfig) && cfg != "" && isDirOrManifest(cfg):
-		return []nextStep{{say: "--config expects a PatchKeep source config (~/.patkp/<source>/source.json), not a repository folder or lockfile. Run `" + self() + "` interactively to scan a folder."}}
+		return []nextStep{{say: "--config expects a PatchKeep source config (~/.patkp/<source>/source.json), not a repository folder or lockfile. Run `" + cmdSelf + "` interactively to scan a folder."}}
 	case errors.Is(err, errConfig), errors.Is(err, errCA):
 		return []nextStep{{say: "Download this source's setup again from the console and run the setup command it shows; it writes a fresh source.json only when none is there, so move a broken one aside first."}}
 	case errors.Is(err, errBusy):
@@ -312,47 +365,64 @@ type options struct {
 	logFile       string
 	rescan        bool
 	explain       bool
-	interactive   bool
-	refreshedLive bool
-	rescannedProj *Projection
+	interactive        bool
+	refreshedLive      bool
+	rescannedProj      *Projection
+	pipedNoManifestDir string
 }
 
 func writeCollectHelp(w io.Writer) {
 	fmt.Fprint(w, `patkp collect - review and send dependency inventories
 
 Usage:
-  patkp collect                               Start guided pairing and review in a terminal
-  patkp collect --setup FILE [--dir DIR]      Install a downloaded source setup file
+  patkp collect
+      Start guided pairing and review in a terminal
+  patkp collect --setup FILE [--dir DIR]
+      Install a downloaded source setup file
   patkp collect --config FILE --review [--full]
-                                                  Preview what would be sent (nothing leaves this machine)
+      Preview what would be sent (nothing leaves this machine)
   patkp collect --config FILE --stack npm --repo DIR --review
-                                                  Scan a repository offline and preview without sending
-  patkp collect --config FILE [options]       Send the reviewed inventory to PatchKeep
-  patkp collect --explain                     Describe what each mode does and never does
-  patkp collect --help                        Show this help
+      Scan a repository offline and preview without sending
+  patkp collect --config FILE [options]
+      Send the reviewed inventory to PatchKeep
+  patkp collect --explain
+      Describe what each mode does and never does
+  patkp collect --help
+      Show this help
 
 Options for --config FILE:
-  --stack STACK            Target collector stack (sbom, k8s-workload, oci-image, docker-container,
-                           docker-image, homebrew, os, npm, yarn, python, go-modules, cargo, nuget,
-                           composer, gem, gradle, hex, pub, githubactions)
-  --repo DIR               Repository directory for native stacks (defaults to "." when omitted)
-  --file FILE|-            Read a CycloneDX or SPDX JSON SBOM from FILE or stdin (-) with --stack sbom
-  --container NAME|ID      Scan a running Docker container, or select a Kubernetes container name
-  --image REF              Scan a local Docker image (docker-image) or remote OCI image (oci-image)
-  --tar FILE               Scan a local OCI or Docker image tar archive (no daemon needed)
-  --platform OS/ARCH       Target platform for oci-image or k8s-workload (e.g. linux/amd64, linux/arm64)
-  --context NAME           Kubernetes kubeconfig context for --stack k8s-workload
-  --namespace NAME         Kubernetes namespace for --stack k8s-workload
-  --workload KIND/NAME     Kubernetes workload for --stack k8s-workload (e.g. deployment/api)
-  --review                 Preview counts, sample rows, and held names without sending
-  --full                   With --review, print every request body byte for byte
-  --track ECO/NAME         Record a held name to send without advisory coverage
+  --stack STACK            Target collector stack: sbom, k8s-workload,
+                           oci-image, docker-container, docker-image,
+                           homebrew, os, npm, yarn, python, go-modules,
+                           cargo, nuget, composer, gem, gradle, hex, pub,
+                           githubactions
+  --repo DIR               Repository directory for native stacks (default
+                           ".") or local checkout for piped --stack sbom
+  --file FILE|-            Read a CycloneDX or SPDX JSON SBOM from FILE or
+                           stdin (-) with --stack sbom
+  --container NAME|ID      Scan a running Docker container, or select a
+                           Kubernetes container name
+  --image REF              Scan a local Docker image (docker-image) or
+                           remote OCI image (oci-image)
+  --tar FILE               Scan a local OCI or Docker image tar archive
+                           (no daemon needed)
+  --platform OS/ARCH       Target platform for oci-image or k8s-workload
+                           (e.g. linux/amd64, linux/arm64)
+  --context NAME           Kubernetes kubeconfig context (k8s-workload)
+  --namespace NAME         Kubernetes namespace (k8s-workload)
+  --workload KIND/NAME     Kubernetes workload (e.g. deployment/api)
+  --review                 Preview counts, sample rows, and held names
+                           without sending
+  --full                   With --review, print every request body verbatim
+  --track ECO/NAME         Record a held name to send without advisory
+                           coverage
   --keep-local ECO/NAME    Record a held name to keep on this machine
   --keep-local-from FILE   Keep every name listed in FILE on this machine
   --keep-local-held        Keep every currently held name on this machine
   --allow-empty            Allow sending an empty inventory
   --chunk-rows N           Override rows per request chunk
-  --rescan                 Regenerate inventory from saved source targets before review/send
+  --rescan                 Regenerate inventory from saved source targets
+                           before review/send
   --scheduled              Emit one dated summary line for cron or CI logs
   --plain                  Disable colour and spinner output
 
@@ -461,7 +531,10 @@ func run(ctx context.Context, args []string, d *display) error {
 			return errUsage
 		}
 	case "sbom":
-		if o.file == "" || o.repo != "" || containerModes > 0 || o.platform != "" || o.kubeContext != "" || o.namespace != "" || o.workload != "" {
+		if o.file == "" || containerModes > 0 || o.platform != "" || o.kubeContext != "" || o.namespace != "" || o.workload != "" {
+			return errUsage
+		}
+		if hasTopFlag(args, "repo") && strings.TrimSpace(o.repo) == "" {
 			return errUsage
 		}
 	case "docker-container":
@@ -533,7 +606,7 @@ func run(ctx context.Context, args []string, d *display) error {
 		return err
 	}
 	if len(o.track)+len(o.keep) > 0 || o.keepHeld {
-		if o.review || o.scheduled || containerModes > 0 || o.repo != "" || (o.rescan && !o.keepHeld) {
+		if o.review || o.scheduled || containerModes > 0 || (o.repo != "" && o.stack != "sbom") || (o.rescan && !o.keepHeld) {
 			return errUsage
 		}
 		return choose(ctx, d, o, cfg, consent)
@@ -671,9 +744,12 @@ func run(ctx context.Context, args []string, d *display) error {
 			return fmt.Errorf("collect: saved %s inventory was not re-checked; rerun with %s to inspect the live target (nothing sent)", liveKind, liveTargetFlagHint(liveKind))
 		}
 	}
-	localSubs, err := sbomLocalSubjectsChecked(o, cfg)
+	localSubs, scannedDir, manifestFound, pipedStdin, err := sbomLocalSubjectsWithPresence(o, cfg)
 	if err != nil {
 		return err
+	}
+	if pipedStdin && !manifestFound && scannedDir != "" {
+		o.pipedNoManifestDir = scannedDir
 	}
 	rules := Rules{Private: cfg.Private, Consent: consent, LocalSubjects: localSubs}
 	if o.review && o.full {
@@ -828,6 +904,9 @@ func review(d *display, o options, sp *spool, st State, cfg Config, rules Rules)
 	}
 	d.OK("%s: %s listed", p.Format, plural(p.Packages, "package", "packages"))
 	d.Step("Checking what may be sent", "nothing is sent")
+	if o.pipedNoManifestDir != "" {
+		d.Note("Warning: no local project manifests found in %s beside the piped SBOM — your own project package may appear as a dependency. Run from the project root or pass --repo <dir> / --keep-local.", tilde(o.pipedNoManifestDir))
+	}
 	if p.Packages == 0 {
 		d.Note("It lists no package of a covered ecosystem: collect refuses it unless you pass --allow-empty.")
 	} else if emptySnapshot(p) {
@@ -841,18 +920,22 @@ func review(d *display, o options, sp *spool, st State, cfg Config, rules Rules)
 	d.Blank()
 	d.Text(1, fmt.Sprintf("Nothing has been sent. The next run is %s; to see it byte for byte, add --full.", plural(len(bodies), "request", "requests")))
 	baseCmd := collectCommand(o)
-	keepBase := []string{self(), "collect", "--config", o.config}
+	cmdSelf := displaySelf()
+	keepBase := []string{cmdSelf, "collect", "--config", o.config}
 	if o.rescan {
 		keepBase = append(keepBase, "--rescan")
 	} else if o.stack == "sbom" && o.file != "" {
 		keepBase = append(keepBase, "--stack", "sbom", "--file", o.file)
+		if o.repo != "" {
+			keepBase = append(keepBase, "--repo", absPath(o.repo))
+		}
 	} else if o.file != "" {
 		keepBase = append(keepBase, "--file", o.file)
 	}
 	var next []nextStep
 	if awaiting > 0 {
 		keepCmd := append(append([]string{}, keepBase...), "--keep-local-held")
-		trackCmd := []string{self(), "collect", "--config", o.config, "--track", firstAwaiting(p)}
+		trackCmd := []string{cmdSelf, "collect", "--config", o.config, "--track", firstAwaiting(p)}
 		next = append(next,
 			nextStep{say: fmt.Sprintf("Choose for the %s awaiting a choice. Keep them all local, which never sends them:", plural(awaiting, "name", "names")),
 				cmds: [][]string{keepCmd}},
@@ -869,7 +952,7 @@ func review(d *display, o options, sp *spool, st State, cfg Config, rules Rules)
 // carrying all active target/stack flags so both --review Next hints and send
 // receipts always emit an executable, freshness-safe command.
 func collectCommand(o options) []string {
-	cmd := []string{self(), "collect", "--config", o.config}
+	cmd := []string{displaySelf(), "collect", "--config", o.config}
 	switch {
 	case o.stack == "oci-image":
 		cmd = append(cmd, "--stack", "oci-image", "--image", o.image)
@@ -900,12 +983,118 @@ func collectCommand(o options) []string {
 		cmd = append(cmd, "--stack", canonicalMachineStack(o.stack))
 	case o.stack == "sbom":
 		cmd = append(cmd, "--stack", "sbom", "--file", o.file)
+		if o.repo != "" {
+			cmd = append(cmd, "--repo", absPath(o.repo))
+		}
 	case o.file != "":
 		cmd = append(cmd, "--file", o.file)
 	case o.rescan:
 		cmd = append(cmd, "--rescan")
 	}
 	return cmd
+}
+
+// inferStackFromInventoryFile inspects a saved inventory JSON file (CycloneDX
+// or PatchKeep projection) for helper stack provenance without reading any
+// private host paths. Used to populate missing meta.LastStack on config-only
+// resends and scheduled plist generation.
+func inferStackFromInventoryFile(inputPath, format string) string {
+	if format == "go-binary" {
+		return "go-binary"
+	}
+	if strings.TrimSpace(inputPath) == "" || inputPath == "-" {
+		return ""
+	}
+	raw, err := readBoundedFile(inputPath)
+	if err != nil || len(raw) == 0 {
+		return ""
+	}
+	var env struct {
+		GoMod    []json.RawMessage `json:"go_mod"`
+		Metadata *struct {
+			Properties []struct {
+				Name  string `json:"name"`
+				Value string `json:"value"`
+			} `json:"properties"`
+			Tools *struct {
+				Components []struct {
+					Name string `json:"name"`
+				} `json:"components"`
+			} `json:"tools"`
+		} `json:"metadata"`
+	}
+	if json.Unmarshal(raw, &env) != nil {
+		return ""
+	}
+	if env.Metadata != nil {
+		for _, prop := range env.Metadata.Properties {
+			if prop.Name == "patchkeep:source:stack" {
+				if st := normalizeHelperStackName(prop.Value); st != "" {
+					return st
+				}
+			}
+		}
+		if env.Metadata.Tools != nil {
+			for _, c := range env.Metadata.Tools.Components {
+				if idx := strings.Index(c.Name, "--stack "); idx >= 0 {
+					fields := strings.Fields(c.Name[idx+len("--stack "):])
+					if len(fields) > 0 {
+						if st := normalizeHelperStackName(fields[0]); st != "" {
+							return st
+						}
+					}
+				}
+			}
+		}
+		// npm sbom --omit dev records patchkeep:npm:dev_omitted when written by patchkeep-inventory.sh.
+		for _, prop := range env.Metadata.Properties {
+			if prop.Name == "patchkeep:npm:dev_omitted" {
+				return "npm"
+			}
+		}
+	}
+	if len(env.GoMod) > 0 {
+		return "go-modules"
+	}
+	return ""
+}
+
+func normalizeHelperStackName(s string) string {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "npm", "yarn", "go-modules", "go-binary", "python", "host", "sbom",
+		"cargo", "composer", "nuget", "gem", "gradle", "hex", "pub", "githubactions", "os", "homebrew":
+		return strings.ToLower(strings.TrimSpace(s))
+	case "brew":
+		return "homebrew"
+	default:
+		return ""
+	}
+}
+
+// persistNonInteractiveMetaWithConfig extends persistNonInteractiveMeta for
+// config-only sends (`patkp collect --config ...`), preserving any existing
+// LastStack/LastRepo/LastTargets and opportunistically recording stack
+// provenance from the saved inventory when LastStack is not yet set.
+func persistNonInteractiveMetaWithConfig(o options, cfg Config) {
+	if o.interactive || o.scheduled || o.config == "" {
+		return
+	}
+	if o.stack != "" || o.container != "" || o.image != "" || o.tar != "" {
+		persistNonInteractiveMeta(o)
+		return
+	}
+	folder := filepath.Dir(o.config)
+	meta := loadSourceMeta(folder)
+	if len(meta.LastTargets) > 1 || meta.LastStack != "" {
+		return
+	}
+	if inferred := inferStackFromInventoryFile(cfg.Input, cfg.Format); inferred != "" {
+		meta.LastStack = inferred
+		if len(meta.LastTargets) == 0 {
+			meta.LastTargets = []savedTarget{{Stack: inferred, Path: meta.LastRepo}}
+		}
+		saveSourceMeta(folder, meta)
+	}
 }
 
 // persistNonInteractiveMeta records LastStack/LastRepo into meta.json after a
@@ -1397,6 +1586,9 @@ func sendRun(ctx context.Context, d *display, o options, sp *spool, st State, cf
 				split = ", in " + thousands(len(bodies)) + " requests"
 			}
 			d.OK("%s to send, %s omitted%s", plural(len(p.Rows), "package", "packages"), thousands(p.Omitted), split)
+			if o.pipedNoManifestDir != "" {
+				d.Note("Warning: no local project manifests found in %s beside the piped SBOM — your own project package may appear as a dependency. Run from the project root or pass --repo <dir> / --keep-local.", tilde(o.pipedNoManifestDir))
+			}
 			if w := waitingRows(p); len(w) > 0 {
 				d.Note("%s of them sent so PatchKeep can check them once it has advisory data", thousands(len(w)))
 			}
@@ -1443,7 +1635,7 @@ func sendRun(ctx context.Context, d *display, o options, sp *spool, st State, cf
 	}
 	sp.clearChunks()
 	if !resend {
-		persistNonInteractiveMeta(o)
+		persistNonInteractiveMetaWithConfig(o, cfg)
 	}
 	if o.scheduled {
 		// Counts only, never a name, with the time (defects 10 and 11).
