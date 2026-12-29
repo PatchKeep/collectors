@@ -229,15 +229,15 @@
   },
   "internal/collect/agent_cli.go": {
     "mode": "100644",
-    "sha256": "e7d558f18f0a527fdf175a0b5ccd5bc53a72df5874d94a4e4333280e064754cc"
+    "sha256": "59c4e6b3629773b5dbf0d5d2e0729131b9ff3a5b7235987d953f815222eb7787"
   },
   "internal/collect/agent_cli_test.go": {
     "mode": "100644",
-    "sha256": "b98cf693a550f0877ee76016a6d127cba47c19b0344758a3f182890371ed7a89"
+    "sha256": "f37800fae5c2d99e701db325ec947959d100b0528f56696c55f1d9d37702fe84"
   },
   "internal/collect/api_client.go": {
     "mode": "100644",
-    "sha256": "051cf14c1fe0fcd350977930a3557e2fe962c92c8c23b418f6366d7e42801779"
+    "sha256": "4c1cdfb920e656ae091f0b43b5e881f347f90859a7486c6448e0a0efdb94483c"
   },
   "internal/collect/cli_ux_test.go": {
     "mode": "100644",

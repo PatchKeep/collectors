@@ -132,10 +132,18 @@ func (e *APIError) Error() string {
 		if e.Status == "contains_possible_secret" {
 			return "request rejected because a field appears to contain a secret or credential (400 contains_possible_secret)"
 		}
+		if e.Status != "" && e.Note != "" {
+			return fmt.Sprintf("PatchKeep rejected the request (400 %s): %s", e.Status, e.Note)
+		}
 		if e.Status != "" {
 			return fmt.Sprintf("PatchKeep rejected the request (400 %s)", e.Status)
 		}
 		return "PatchKeep rejected the request (400)"
+	case http.StatusRequestEntityTooLarge:
+		if e.Note != "" {
+			return fmt.Sprintf("request body too large (413): %s", e.Note)
+		}
+		return "request body too large (413)"
 	case http.StatusInternalServerError:
 		if e.Status != "" {
 			return fmt.Sprintf("PatchKeep encountered an internal server error (HTTP 500 %s); do not loop retries", e.Status)

@@ -1271,10 +1271,90 @@ Usage:
   patkp triage list [--state review|active|ended] [--before RFC3339] [--api-url ORIGIN] [--json]
   patkp triage link <action_ref> --kind pr|ticket|commit --url-ref https://... --label TEXT [--url ORIGIN] [--json]
 
+Run 'patkp triage mark --help' or 'patkp triage escalate --help' for all valid classes, reasons, flags, and limits.
+
 Environment:
   PATKP_API_KEY         API key with triage:propose, triage:mark, or risk:read (for list)
   PATKP_INGEST_URL      Inbound/Triage HTTPS origin (default https://inbound.patkp.com)
   PATKP_API_URL         Agent API HTTPS origin (default https://api.patkp.com)
+`+exitCodesHelpText)
+}
+
+func writeTriageMarkHelp(w io.Writer) {
+	fmt.Fprint(w, `patkp triage mark - submit a guarded suppression or escalation marker
+
+Usage:
+  patkp triage mark --class CLASS --reason REASON --note TEXT --source UUID --advisory ID --ecosystem ECO --package PKG [FLAGS]
+
+Valid classes and reasons (direction=suppress):
+  mitigated       config_control, waf_control, network_control, isolated
+  not_applicable  code_not_present, not_reachable, feature_not_used
+  false_match     wrong_package, wrong_version, advisory_range
+  fix_scheduled   fix_scheduled
+  accepted_risk   accepted_risk (requires human approval in Console)
+
+Valid reasons (direction=escalate, class=escalated):
+  public_exposure, confirmed_affected, critical_asset, under_scored
+
+Flags:
+  --direction DIR        suppress or escalate (default suppress)
+  --class CLASS          Marker class (mitigated, not_applicable, false_match, fix_scheduled, accepted_risk, or escalated)
+  --reason REASON        Structured reason matching --class (see above)
+  --note TEXT            Plain-text explanation (20-1000 chars for suppress, 10-1000 for escalate; secrets are refused)
+  --source UUID          Target source UUID (repeatable or comma-separated)
+  --advisory ID          Advisory or CVE ID (e.g. CVE-2025-54121)
+  --ecosystem ECO        Package ecosystem (e.g. pypi, deb-ubuntu-24.04)
+  --package PKG          Package name
+  --pinned-version VER   Optional installed version pin (auto-breaks when version changes)
+  --config-ref REF       Optional control reference (e.g. WAF_RULE_42 or env flag)
+  --evidence-url URL     Optional HTTPS link to supporting evidence
+  --submitted-by NAME    Optional short actor label (e.g. agent name)
+  --days N               Requested expiry in days (unconfirmed agent suppressions cap at 14 days)
+  --idempotency-key KEY  Optional 24-hour idempotency key
+  --url ORIGIN           Inbound/Triage HTTPS origin (default https://inbound.patkp.com)
+  --ca FILE              Optional PEM CA bundle
+  --json                 Emit raw JSON response
+  --output FORMAT        Output format: text or json (default text)
+
+Limits:
+  API submissions accept 1-10 targets and up to 32 KiB per request. Outcomes are classified
+  asynchronously; inspect final state, expiry, and any downgrade code with 'patkp triage list'.
+
+Environment:
+  PATKP_API_KEY          API key with triage:propose or triage:mark grant
+  PATKP_INGEST_URL       Inbound/Triage HTTPS origin (default https://inbound.patkp.com)
+`+exitCodesHelpText)
+}
+
+func writeTriageEscalateHelp(w io.Writer) {
+	fmt.Fprint(w, `patkp triage escalate - raise an urgent priority escalation marker on a finding
+
+Usage:
+  patkp triage escalate --reason REASON --note TEXT --source UUID --advisory ID --ecosystem ECO --package PKG [FLAGS]
+
+Valid reasons:
+  public_exposure, confirmed_affected, critical_asset, under_scored
+
+Flags:
+  --reason REASON        Escalation reason (see above)
+  --note TEXT            Plain-text explanation (10-1000 chars; secrets are refused)
+  --source UUID          Target source UUID (repeatable or comma-separated)
+  --advisory ID          Advisory or CVE ID (e.g. CVE-2025-54121)
+  --ecosystem ECO        Package ecosystem (e.g. pypi, deb-ubuntu-24.04)
+  --package PKG          Package name
+  --pinned-version VER   Optional installed version pin
+  --config-ref REF       Optional context reference
+  --evidence-url URL     Optional HTTPS link to supporting evidence
+  --submitted-by NAME    Optional short actor label
+  --idempotency-key KEY  Optional 24-hour idempotency key
+  --url ORIGIN           Inbound/Triage HTTPS origin (default https://inbound.patkp.com)
+  --ca FILE              Optional PEM CA bundle
+  --json                 Emit raw JSON response
+  --output FORMAT        Output format: text or json (default text)
+
+Environment:
+  PATKP_API_KEY          API key with triage:propose or triage:mark grant
+  PATKP_INGEST_URL       Inbound/Triage HTTPS origin (default https://inbound.patkp.com)
 `+exitCodesHelpText)
 }
 
@@ -1328,7 +1408,11 @@ func runTriageMark(ctx context.Context, args []string, forceEscalate bool, out, 
 
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
-			writeTriageHelp(out)
+			if forceEscalate {
+				writeTriageEscalateHelp(out)
+			} else {
+				writeTriageMarkHelp(out)
+			}
 			return ExitSuccess
 		}
 		if strings.Contains(err.Error(), "api-key") {

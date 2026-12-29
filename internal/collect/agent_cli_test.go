@@ -876,6 +876,37 @@ func TestTriageCLISubcommandsAndLocalSecretPreCheck(t *testing.T) {
 	if code != ExitSuccess || !sawWorkLink {
 		t.Fatalf("triage link exit=%d saw=%v stderr=%q", code, sawWorkLink, errOut.String())
 	}
+
+	// 7. triage mark --help and triage escalate --help list valid classes, reasons, flags, and limits.
+	out.Reset()
+	errOut.Reset()
+	if code := TriageMain(context.Background(), []string{"mark", "--help"}, &out, &errOut, env); code != ExitSuccess {
+		t.Fatalf("triage mark --help exit=%d", code)
+	}
+	for _, want := range []string{"mitigated", "not_applicable", "false_match", "fix_scheduled", "accepted_risk", "waf_control", "config_control", "network_control", "isolated", "code_not_present", "not_reachable", "feature_not_used", "wrong_package", "20-1000 chars", "--pinned-version", "--config-ref", "--evidence-url", "--days", "14 days", "1-10 targets"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("triage mark --help missing %q:\n%s", want, out.String())
+		}
+	}
+	out.Reset()
+	if code := TriageMain(context.Background(), []string{"escalate", "--help"}, &out, &errOut, env); code != ExitSuccess {
+		t.Fatalf("triage escalate --help exit=%d", code)
+	}
+	for _, want := range []string{"public_exposure", "confirmed_affected", "critical_asset", "under_scored", "10-1000 chars", "--pinned-version"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("triage escalate --help missing %q:\n%s", want, out.String())
+		}
+	}
+
+	// 8. APIError formats 400 note and 413 note cleanly.
+	ae400 := &APIError{HTTPCode: http.StatusBadRequest, Status: "invalid_targets", Note: "targets must contain between 1 and 10 items per request (received 11)"}
+	if !strings.Contains(ae400.Error(), "received 11") {
+		t.Fatalf("expected 400 note in error: %q", ae400.Error())
+	}
+	ae413 := &APIError{HTTPCode: http.StatusRequestEntityTooLarge, Status: "payload_too_large", Note: "triage marker request exceeds the 32 KiB body limit"}
+	if !strings.Contains(ae413.Error(), "32 KiB") {
+		t.Fatalf("expected 413 note in error: %q", ae413.Error())
+	}
 }
 
 func mustReadFile(t *testing.T, p string) string {
