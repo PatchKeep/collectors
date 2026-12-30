@@ -487,8 +487,9 @@ func TestPowerShellQuotingAndWrapperSafety(t *testing.T) {
 	if strings.Contains(psCmd, "ExecutionPolicy") || strings.Contains(psCmd, "powershell.exe") || strings.Contains(psCmd, "refresh.ps1") {
 		t.Fatalf("expected direct patkp.exe action with no PowerShell wrapper or ExecutionPolicy override:\n%s", psCmd)
 	}
-	if !strings.Contains(psCmd, "-Execute 'C:\\patkp.exe'") || !strings.Contains(psCmd, "--schedule-kind schtasks") || !strings.Contains(psCmd, "--log-file") {
-		t.Fatalf("expected direct patkp.exe args with --schedule-kind schtasks and --log-file:\n%s", psCmd)
+	if !strings.Contains(psCmd, "-Execute 'C:\\patkp.exe'") || !strings.Contains(psCmd, "--schedule-kind schtasks") || !strings.Contains(psCmd, "--log-file") ||
+		!strings.Contains(psCmd, "-StartWhenAvailable") || !strings.Contains(psCmd, "-RunOnlyIfNetworkAvailable") {
+		t.Fatalf("expected direct patkp.exe args with --schedule-kind schtasks, --log-file, -StartWhenAvailable, and -RunOnlyIfNetworkAvailable:\n%s", psCmd)
 	}
 
 	// Unix-only mode check (Windows ACL equivalent is in scheduler_windows_test.go).

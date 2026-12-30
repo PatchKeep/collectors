@@ -361,7 +361,7 @@
   },
   "internal/collect/interactive.go": {
     "mode": "100644",
-    "sha256": "f2942377e7e506644c6cd4d7fdad59882b5f856346167db139198d90a9815bcd"
+    "sha256": "9e678f9360c0540d0145b8bdfc6c3c83bfd79cd6bea38a978a0339805cd85df9"
   },
   "internal/collect/interactive_test.go": {
     "mode": "100644",
@@ -453,7 +453,7 @@
   },
   "internal/collect/offline_and_windows_test.go": {
     "mode": "100644",
-    "sha256": "14d952562954b6655166cbc054bd0f3b2dcba970b86ae3d91c75f8f674e3157f"
+    "sha256": "8ecd577be3e9f7f8fb2e813761826a99804b31b7a86b3b2ce3535789df9f9c58"
   },
   "internal/collect/open_unix.go": {
     "mode": "100644",
@@ -549,7 +549,7 @@
   },
   "internal/collect/schedule_render_test.go": {
     "mode": "100644",
-    "sha256": "c0fe9f02c8692af03e01e24772b9bdd4c301624cfd16b39c520b6b7724017138"
+    "sha256": "f851b5eb64ac20cd5617505d90d2b3edae76284548db8b1a8b6d2a12dbc8218d"
   },
   "internal/collect/schedule_systemd.go": {
     "mode": "100644",
@@ -557,7 +557,7 @@
   },
   "internal/collect/schedule_task_scheduler.go": {
     "mode": "100644",
-    "sha256": "18fcd0a85582d704758c5d028d898d721c42bfa8a70397ad4a7c62a66f034960"
+    "sha256": "1954bc61fe7b50d64af8edb038beeed290c3c2c4bf2486a15fbedddd7bbb1552"
   },
   "internal/collect/scheduled_delivery_test.go": {
     "mode": "100644",

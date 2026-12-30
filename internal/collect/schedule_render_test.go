@@ -46,8 +46,8 @@ func TestWindowsScheduleFlow(t *testing.T) {
 	if strings.Contains(out.String(), "Attempt daily cron") || strings.Contains(out.String(), "crontab") {
 		t.Fatalf("Windows scheduleFlow leaked Unix cron terminology:\n%s", out.String())
 	}
-	if !strings.Contains(ranScript, "Register-ScheduledTask") || !strings.Contains(ranScript, "-StartWhenAvailable") {
-		t.Fatalf("expected Register-ScheduledTask with -StartWhenAvailable, got: %s", ranScript)
+	if !strings.Contains(ranScript, "Register-ScheduledTask") || !strings.Contains(ranScript, "-StartWhenAvailable") || !strings.Contains(ranScript, "-RunOnlyIfNetworkAvailable") {
+		t.Fatalf("expected Register-ScheduledTask with -StartWhenAvailable and -RunOnlyIfNetworkAvailable, got: %s", ranScript)
 	}
 	if strings.Contains(ranScript, "ExecutionPolicy") || strings.Contains(ranScript, "powershell.exe") || strings.Contains(ranScript, "refresh.ps1") {
 		t.Fatalf("Windows Task Scheduler must invoke patkp directly without PowerShell wrapper or ExecutionPolicy override, got: %s", ranScript)
@@ -89,8 +89,8 @@ func TestScheduleRenderingLeavesNoFiles(t *testing.T) {
 	if err := ui.scheduleFlow(context.Background(), src, "cargo", dir); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "Register-ScheduledTask") {
-		t.Fatal("missing manual registration command")
+	if !strings.Contains(out.String(), "Register-ScheduledTask") || !strings.Contains(out.String(), "-RunOnlyIfNetworkAvailable") {
+		t.Fatal("missing manual registration command or network condition")
 	}
 	files, err := os.ReadDir(dir)
 	if err != nil {
