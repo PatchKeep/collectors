@@ -3720,6 +3720,16 @@ func PushMain(ctx context.Context, args []string, out, errOut io.Writer, env Env
 			}
 			fmt.Fprintf(out, "Uploaded %d package(s) (%d omitted) for %s.\n", len(merged.Rows), merged.Omitted, label)
 		}
+		for _, r := range merged.Rows {
+			if r.Ecosystem == "golang" && r.Name == "stdlib" && r.Version == "" {
+				if r.Declared != "" {
+					fmt.Fprintf(out, "  note: go.mod declares minimum Go %s (not observed runtime); pass --binary <path> for exact Go stdlib & linked modules\n", r.Declared)
+				} else {
+					fmt.Fprintf(out, "  note: Go stdlib version unknown from go.mod; pass --binary <path> for exact runtime version\n")
+				}
+				break
+			}
+		}
 	}
 	rec := Receipt{
 		Schema:          ReceiptSchemaVersion,
